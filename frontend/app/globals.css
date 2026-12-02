@@ -50,6 +50,10 @@
   -webkit-font-smoothing: antialiased;
 }
 
+html, body {
+  overflow-x: clip;
+}
+
 body {
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--bg);
@@ -835,8 +839,8 @@ textarea {
 /* Property Cards */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: 22px;
 }
 .pcard {
   background: #ffffff;
@@ -1308,7 +1312,8 @@ tr:hover td {
 .chat {
   display: grid;
   grid-template-columns: 320px 1fr;
-  height: calc(100vh - 160px);
+  height: calc(100dvh - 170px);
+  min-height: 460px;
   background: #ffffff;
   border-radius: var(--radius-xl);
   border: 1px solid var(--border);
@@ -1318,10 +1323,17 @@ tr:hover td {
 .convos {
   border-right: 1px solid var(--border);
   overflow-y: auto;
+  background: #ffffff;
 }
 .convo {
-  padding: 16px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
   border-bottom: 1px solid var(--border-subtle);
+  padding: 15px 16px;
   cursor: pointer;
   display: block;
   transition: background 0.15s ease;
@@ -1336,19 +1348,60 @@ tr:hover td {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
+}
+.thread-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+  background: #ffffff;
+}
+.thread-title {
+  font-weight: 700;
+  font-size: 0.94rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-back-btn {
+  display: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.thread-empty {
+  align-self: center;
+  margin: auto;
 }
 .msgs {
   flex: 1;
   overflow-y: auto;
-  padding: 20px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   background: #f8fafc;
+  -webkit-overflow-scrolling: touch;
 }
 .msg {
-  max-width: 65%;
-  padding: 10px 15px;
+  max-width: 72%;
+  padding: 10px 14px;
   border-radius: 16px;
   background: #ffffff;
   border: 1px solid var(--border);
@@ -1356,6 +1409,11 @@ tr:hover td {
   align-self: flex-start;
   font-size: 0.88rem;
   line-height: 1.45;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.msg-body {
+  white-space: pre-wrap;
 }
 .msg.me {
   align-self: flex-end;
@@ -1372,9 +1430,17 @@ tr:hover td {
 .composer {
   display: flex;
   gap: 10px;
-  padding: 16px;
+  padding: 12px 16px;
   background: #ffffff;
   border-top: 1px solid var(--border);
+  align-items: center;
+}
+.composer input {
+  flex: 1;
+  min-width: 0;
+}
+.composer button {
+  flex-shrink: 0;
 }
 
 /* Toasts */
@@ -1499,14 +1565,123 @@ tr:hover td {
   .grid2, .grid3 {
     grid-template-columns: 1fr;
   }
+  .detail aside {
+    position: static !important;
+  }
   .chat {
     grid-template-columns: 1fr;
-    height: auto;
+    height: calc(100dvh - 150px);
+    min-height: 420px;
+  }
+  .chat.chat-list .thread,
+  .chat.chat-list .thread-empty {
+    display: none;
+  }
+  .chat.chat-open .convos {
+    display: none;
+  }
+  .chat.chat-open .chat-back-btn {
+    display: inline-flex;
+  }
+  .convos {
+    border-right: 0;
   }
   .hero {
     padding: 44px 0 64px;
   }
   .hero h1 {
     font-size: 1.85rem;
+  }
+  .tabs {
+    max-width: 100% !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .table-wrap {
+    -webkit-overflow-scrolling: touch;
+  }
+  table {
+    min-width: 640px;
+  }
+}
+
+@media (max-width: 640px) {
+  .container {
+    padding: 0 16px;
+  }
+  .nav .container {
+    height: 60px;
+  }
+  .logo {
+    font-size: 1.1rem;
+  }
+  .hero {
+    padding: 36px 0 56px;
+  }
+  .hero h1 {
+    font-size: 1.6rem;
+  }
+  .hero p {
+    font-size: 0.88rem;
+  }
+  .filters {
+    grid-template-columns: 1fr;
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .card {
+    padding: 18px;
+    border-radius: var(--radius);
+  }
+  .content {
+    padding: 14px;
+  }
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .stat {
+    padding: 14px;
+  }
+  .stat .n {
+    font-size: 1.35rem;
+  }
+  .room {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .modal {
+    padding: 20px;
+    width: calc(100% - 24px);
+    max-height: 90dvh;
+  }
+  .toasts {
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+  }
+  .toast {
+    max-width: 100%;
+  }
+  .msg {
+    max-width: 85%;
+  }
+  .composer {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .composer button span {
+    display: none;
+  }
+  .thread-head {
+    padding: 10px 12px;
+  }
+  input, select, textarea {
+    font-size: 16px;
+  }
+  .filters input,
+  .filters select {
+    font-size: 16px;
   }
 }

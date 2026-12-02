@@ -1,15 +1,17 @@
 export const getApiBase = () => {
-  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
-  if (typeof window !== 'undefined') {
-    return `${window.location.protocol}//${window.location.hostname}:5000`;
+  const envUrl = (process.env.NEXT_PUBLIC_API_URL || '').trim().replace(/\/$/, '');
+  if (envUrl && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(envUrl)) {
+    return envUrl;
   }
-  return 'http://localhost:5000';
+  // Same-origin proxy (Next.js rewrites -> backend port 5000) agar berjalan mulus
+  // di laptop (localhost), HP lewat Wi-Fi (IP LAN), maupun tunnel/domain publik.
+  return '';
 };
 
 export const API = getApiBase();
 
 export const img = (p) =>
-  !p ? null : (p.startsWith('http://') || p.startsWith('https://')) ? p : `${getApiBase()}/uploads/${p}`;
+  !p ? null : p.startsWith('http://') || p.startsWith('https://') ? p : `${getApiBase()}/uploads/${p}`;
 
 export function getToken() {
   if (typeof window === 'undefined') return null;
@@ -32,7 +34,7 @@ export async function api(path, { method = 'GET', body, form } = {}) {
   try {
     res = await fetch(`${baseUrl}/api${path}`, { method, headers, body: payload });
   } catch {
-    throw new Error('Tidak dapat terhubung ke server backend (port 5000). Pastikan backend berjalan.');
+    throw new Error('Tidak dapat terhubung ke server. Pastikan backend berjalan dan perangkat terhubung ke jaringan yang sama.');
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || 'Terjadi kesalahan');
