@@ -1,0 +1,751 @@
+/* =====================================================================
+   SIMKOS — Halaman Autentikasi (Masuk / Daftar)
+   Warna mengikuti palet website: navy #0f172a, aksen biru #2563eb,
+   aksen pengelola indigo #4f46e5.
+   ===================================================================== */
+
+.au-screen {
+  position: relative;
+  min-height: 100vh;
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #0b1120;
+  color: #e2e8f0;
+}
+
+/* ---------- Latar asap ---------- */
+.au-smoke {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.au-smoke-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.au-smoke-fallback {
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(60% 50% at 20% 20%, rgba(37, 99, 235, 0.35), transparent 70%),
+    radial-gradient(50% 50% at 80% 80%, rgba(79, 70, 229, 0.3), transparent 70%),
+    #0b1120;
+}
+.au-smoke-overlay {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, rgba(11, 17, 32, 0.15) 0%, rgba(11, 17, 32, 0.65) 100%);
+}
+.au-blur-none { backdrop-filter: none; }
+.au-blur-sm { backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.au-blur-md { backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.au-blur-lg { backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.au-blur-xl { backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+.au-blur-2xl { backdrop-filter: blur(40px); -webkit-backdrop-filter: blur(40px); }
+.au-blur-3xl { backdrop-filter: blur(64px); -webkit-backdrop-filter: blur(64px); }
+
+/* ---------- Tata letak ---------- */
+.au-back {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: all 0.2s ease;
+  animation: auFadeDown 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.au-back:hover {
+  color: #ffffff;
+  background: rgba(15, 23, 42, 0.7);
+  transform: translateX(-2px);
+}
+
+.au-center {
+  position: relative;
+  z-index: 10;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 88px 16px 32px;
+}
+.au-foot {
+  font-size: 0.74rem;
+  color: rgba(203, 213, 225, 0.6);
+  text-align: center;
+  animation: auFadeUp 0.8s 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* ---------- Kartu kaca ---------- */
+.au-card {
+  --au-accent: #2563eb;
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  padding: 30px 30px 26px;
+  border-radius: 22px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 30px 60px -15px rgba(2, 6, 23, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  overflow: hidden;
+  animation: auCardIn 0.75s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+/* Garis cahaya di tepi atas kartu */
+.au-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--au-accent), transparent);
+  opacity: 0.9;
+  transition: background 0.5s ease;
+}
+.au-card.au-shake {
+  animation: auShake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* ---------- Brand ---------- */
+.au-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  margin-bottom: 20px;
+}
+.au-brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: var(--au-accent);
+  box-shadow: 0 6px 18px -4px var(--au-accent);
+  transition: background 0.5s ease, box-shadow 0.5s ease;
+}
+
+/* ---------- Slider peran ---------- */
+.au-seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 22px;
+}
+.au-seg-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 9px;
+  background: var(--au-accent);
+  box-shadow: 0 6px 16px -4px var(--au-accent);
+  transition:
+    transform 0.45s cubic-bezier(0.65, 0, 0.35, 1),
+    background 0.45s ease,
+    box-shadow 0.45s ease;
+}
+.au-seg-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 9px;
+  transition: color 0.3s ease;
+  white-space: nowrap;
+}
+.au-seg-btn:hover { color: #e2e8f0; }
+.au-seg-btn.on { color: #ffffff; }
+
+/* ---------- Slide masuk / daftar ---------- */
+.au-viewport {
+  position: relative;
+  overflow: hidden;
+  transition: height 0.5s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.au-track {
+  display: flex;
+  width: 200%;
+  align-items: flex-start;
+  transition: transform 0.6s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.au-track.at-register { transform: translateX(-50%); }
+.au-panel {
+  width: 50%;
+  flex-shrink: 0;
+  padding: 2px 2px 4px;
+  opacity: 0;
+  transform: scale(0.96);
+  visibility: hidden;
+  transition:
+    opacity 0.45s ease,
+    transform 0.6s cubic-bezier(0.65, 0, 0.35, 1),
+    visibility 0s linear 0.6s;
+}
+.au-panel.is-active {
+  opacity: 1;
+  transform: scale(1);
+  visibility: visible;
+  transition:
+    opacity 0.5s ease 0.1s,
+    transform 0.6s cubic-bezier(0.65, 0, 0.35, 1),
+    visibility 0s;
+}
+
+/* ---------- Judul panel ---------- */
+.au-head {
+  text-align: center;
+  margin-bottom: 18px;
+  animation: auFadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.au-head-icon {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  animation: auPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.au-head h2 {
+  color: #ffffff;
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.au-head p {
+  margin-top: 6px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: #94a3b8;
+}
+
+/* ---------- Pesan ---------- */
+.au-alert,
+.au-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  margin-bottom: 16px;
+  animation: auFadeUp 0.35s ease both;
+}
+.au-alert svg,
+.au-note svg { flex-shrink: 0; margin-top: 1px; }
+.au-alert {
+  color: #fecaca;
+  background: rgba(225, 29, 72, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.3);
+}
+.au-note {
+  color: #c7d2fe;
+  background: rgba(79, 70, 229, 0.14);
+  border: 1px solid rgba(129, 140, 248, 0.28);
+}
+
+/* ---------- Form & input melayang ---------- */
+.au-form {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.au-field {
+  position: relative;
+  animation: auFadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.au-input {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 18px 34px 8px 0;
+  font: inherit;
+  font-size: 0.92rem;
+  color: #ffffff;
+  background: transparent;
+  border: 0;
+  border-bottom: 1.5px solid rgba(148, 163, 184, 0.35);
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  appearance: none;
+  transition: border-color 0.25s ease;
+}
+.au-input:hover { border-bottom-color: rgba(148, 163, 184, 0.6); }
+.au-input:focus {
+  border-bottom-color: rgba(148, 163, 184, 0.35);
+  box-shadow: none;
+}
+/* Autofill browser tetap gelap */
+.au-input:-webkit-autofill,
+.au-input:-webkit-autofill:hover,
+.au-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #ffffff;
+  -webkit-box-shadow: 0 0 0 1000px rgba(15, 23, 42, 0.01) inset;
+  transition: background-color 9999s ease-in-out 0s;
+  caret-color: #ffffff;
+}
+.au-label {
+  position: absolute;
+  left: 0;
+  top: 17px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: #94a3b8;
+  text-transform: none;
+  letter-spacing: 0;
+  pointer-events: none;
+  transform-origin: left top;
+  transition:
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.3s ease;
+}
+.au-input:focus + .au-label,
+.au-input:not(:placeholder-shown) + .au-label {
+  transform: translateY(-19px) scale(0.8);
+}
+.au-input:focus + .au-label { color: #ffffff; }
+.au-input:focus + .au-label svg { color: var(--au-accent); filter: brightness(1.4); }
+
+.au-underline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--au-accent);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), background 0.5s ease;
+  box-shadow: 0 0 12px var(--au-accent);
+}
+.au-input:focus ~ .au-underline { transform: scaleX(1); }
+
+.au-eye {
+  position: absolute;
+  right: 0;
+  bottom: 7px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: color 0.2s ease;
+}
+.au-eye:hover { color: #e2e8f0; }
+
+/* ---------- Tombol utama ---------- */
+.au-submit {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  height: 48px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--au-accent);
+  box-shadow: 0 10px 24px -8px var(--au-accent);
+  cursor: pointer;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.3s ease,
+    background 0.5s ease,
+    filter 0.2s ease;
+  animation: auFadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+/* Kilau yang menyapu tombol saat hover */
+.au-submit::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -60%;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: skewX(-20deg);
+  transition: left 0.7s ease;
+}
+.au-submit:hover:not(:disabled) {
+  transform: translateY(-2px);
+  filter: brightness(1.1);
+  box-shadow: 0 16px 30px -10px var(--au-accent);
+}
+.au-submit:hover:not(:disabled)::after { left: 130%; }
+.au-submit:active:not(:disabled) { transform: translateY(0); }
+.au-submit:disabled { opacity: 0.75; cursor: progress; }
+.au-arrow { transition: transform 0.25s ease; }
+.au-submit:hover .au-arrow { transform: translateX(4px); }
+.au-spin { animation: auSpin 0.8s linear infinite; }
+
+/* ---------- Tautan pindah panel ---------- */
+.au-switch {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: #94a3b8;
+}
+.au-switch button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: #ffffff;
+  cursor: pointer;
+  position: relative;
+}
+.au-switch button::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1.5px;
+  background: var(--au-accent);
+  filter: brightness(1.4);
+  transform: scaleX(0.4);
+  transform-origin: left;
+  transition: transform 0.3s ease;
+}
+.au-switch button:hover::after { transform: scaleX(1); }
+
+/* ---------- Lupa sandi & unggah dokumen ---------- */
+.au-forgot-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -10px;
+}
+.au-forgot-link {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+.au-forgot-link:hover {
+  color: #ffffff;
+}
+.au-forgot-view {
+  animation: auFadeUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.au-forgot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.au-forgot-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+.au-forgot-actions button:hover {
+  color: #ffffff;
+}
+.au-otp-pill {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+}
+
+.au-docs-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 2px;
+}
+.au-upload-wrap {
+  animation: auFadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.au-upload-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-bottom: 6px;
+}
+.au-upload-label svg {
+  color: var(--au-accent);
+  filter: brightness(1.4);
+}
+.au-upload-native {
+  display: none;
+}
+.au-upload-box {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px dashed rgba(148, 163, 184, 0.35);
+  background: rgba(2, 6, 23, 0.35);
+  color: #94a3b8;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+.au-upload-box:hover {
+  border-color: var(--au-accent);
+  background: rgba(2, 6, 23, 0.55);
+  color: #e2e8f0;
+}
+.au-upload-box.has-file {
+  border-style: solid;
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.08);
+  cursor: default;
+}
+.au-upload-ok {
+  color: #34d399;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.au-upload-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.au-upload-meta b {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.au-upload-meta span {
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+.au-upload-clear {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.au-upload-clear:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+
+/* ---------- Status pendaftaran menunggu ---------- */
+.au-pending {
+  text-align: center;
+  padding: 8px 0 4px;
+  animation: auFadeUp 0.5s ease both;
+}
+.au-pending-icon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fcd34d;
+  background: rgba(217, 119, 6, 0.15);
+  border: 1px solid rgba(252, 211, 77, 0.3);
+  animation: auPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.au-pending h2 { color: #ffffff; font-size: 1.35rem; }
+.au-pending p {
+  margin: 10px 0 22px;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: #94a3b8;
+}
+
+/* ---------- Animasi sukses login ---------- */
+.au-success {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(11, 17, 32, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: auFadeIn 0.3s ease both;
+}
+.au-success h3 {
+  margin-top: 10px;
+  color: #ffffff;
+  font-size: 1.3rem;
+  animation: auFadeUp 0.5s 0.35s ease both;
+}
+.au-success p {
+  font-size: 0.85rem;
+  color: #94a3b8;
+  animation: auFadeUp 0.5s 0.45s ease both;
+}
+.au-check {
+  width: 72px;
+  height: 72px;
+  animation: auPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.au-check-circle {
+  stroke: var(--au-accent);
+  stroke-width: 2.5;
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  filter: drop-shadow(0 0 8px var(--au-accent));
+  animation: auDraw 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+}
+.au-check-mark {
+  stroke: #ffffff;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 36;
+  stroke-dashoffset: 36;
+  animation: auDraw 0.35s 0.5s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+}
+
+/* ---------- Keyframes ---------- */
+@keyframes auCardIn {
+  from { opacity: 0; transform: translateY(24px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes auFadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes auFadeDown {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes auFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes auPop {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes auDraw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes auSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes auShake {
+  10%, 90% { transform: translateX(-2px); }
+  20%, 80% { transform: translateX(4px); }
+  30%, 50%, 70% { transform: translateX(-7px); }
+  40%, 60% { transform: translateX(7px); }
+}
+
+/* ---------- Responsif ---------- */
+@media (max-width: 480px) {
+  .au-card { padding: 24px 20px 22px; border-radius: 18px; }
+  .au-head h2 { font-size: 1.25rem; }
+  .au-seg-btn { font-size: 0.76rem; gap: 5px; }
+  .au-back { top: 14px; left: 14px; }
+  .au-center { padding-top: 72px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .au-card, .au-field, .au-head, .au-submit, .au-track, .au-panel, .au-seg-pill, .au-viewport {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
