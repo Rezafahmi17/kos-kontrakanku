@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { api, toForm } from '@/lib/api';
 import { useApp } from '@/components/Providers';
+import BrandLogo from '@/components/BrandLogo';
 
 /* ------------------------------------------------------------------ */
 /*  Smokey WebGL background                                            */
@@ -523,10 +524,7 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     >
       {/* Brand */}
       <div className="au-brand">
-        <div className="au-brand-mark">
-          <Building2 size={20} strokeWidth={2.2} />
-        </div>
-        <span>SIMKOS</span>
+        <BrandLogo size={36} dark accent={cfg.color} />
       </div>
 
       {/* Slider peran */}

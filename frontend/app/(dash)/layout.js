@@ -4,11 +4,12 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useApp } from '@/components/Providers';
 import { Avatar } from '@/components/Navbar';
+import BrandLogo from '@/components/BrandLogo';
 import { api } from '@/lib/api';
 import {
   LayoutDashboard, UserCheck, User, Building2, BedDouble,
   ClipboardList, CreditCard, Wrench, MessageSquare, Share2,
-  Search, Bell, LogOut, Menu, X, ChevronRight
+  Search, Bell, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 
 const MENU_ICONS = {
@@ -65,6 +66,21 @@ export default function DashLayout({ children }) {
   const [counts, setCounts] = useState({});
   const [notif, setNotif] = useState({ unread: 0, unread_chat: 0 });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('simkos_sidebar_collapsed') === '1') setCollapsed(true);
+    } catch {}
+  }, []);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('simkos_sidebar_collapsed', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!loading && !user) router.replace('/login');
@@ -99,23 +115,22 @@ export default function DashLayout({ children }) {
   const count = (k) => (k === 'chat' ? notif.unread_chat : counts[k]);
 
   return (
-    <div className="shell">
+    <div className={`shell ${collapsed ? 'collapsed' : ''}`}>
       {sidebarOpen && (
         <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />
       )}
 
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
-        <div className="row between" style={{ padding: '0 8px 24px' }}>
-          <Link href="/" className="logo" style={{ color: '#fff' }}>
-            <div className="logo-mark" style={{ background: 'rgba(255,255,255,0.12)' }}>
-              <Building2 size={18} strokeWidth={2.2} />
-            </div>
-            <span>SIMKOS</span>
+        <div className="sidebar-head">
+          <Link href="/" className="logo" style={{ color: '#fff' }} title="SIMKOS">
+            <BrandLogo size={34} dark />
           </Link>
           <button
+            type="button"
             className="mobile-menu-btn"
             style={{ color: '#fff' }}
             onClick={() => setSidebarOpen(false)}
+            aria-label="Tutup Menu"
           >
             <X size={20} />
           </button>
@@ -132,9 +147,11 @@ export default function DashLayout({ children }) {
               key={item.href + item.label}
               href={item.href}
               className={`item ${isActive ? 'on' : ''}`}
+              data-tip={item.label}
+              aria-label={item.label}
             >
-              <Icon size={18} strokeWidth={isActive ? 2.2 : 1.8} />
-              <span>{item.label}</span>
+              <Icon size={18} strokeWidth={isActive ? 2.2 : 1.8} style={{ flexShrink: 0 }} />
+              <span className="item-label">{item.label}</span>
               {num > 0 && <span className="count">{num}</span>}
             </Link>
           );
@@ -145,22 +162,34 @@ export default function DashLayout({ children }) {
             type="button"
             onClick={logout}
             className="item logout-btn"
+            data-tip="Keluar Akun"
+            aria-label="Keluar Akun"
           >
-            <LogOut size={18} />
-            <span>Keluar Akun</span>
+            <LogOut size={18} style={{ flexShrink: 0 }} />
+            <span className="item-label">Keluar Akun</span>
           </button>
         </div>
       </aside>
 
-      <div>
+      <div className="shell-main">
         <div className="topbar">
           <div className="row gap-s">
             <button
+              type="button"
               className="mobile-menu-btn"
               onClick={() => setSidebarOpen(true)}
               aria-label="Buka Menu"
             >
               <Menu size={22} />
+            </button>
+            <button
+              type="button"
+              className="sidebar-toggle-btn"
+              onClick={toggleCollapsed}
+              title={collapsed ? 'Buka Sidebar' : 'Tutup Sidebar'}
+              aria-label={collapsed ? 'Buka Sidebar' : 'Tutup Sidebar'}
+            >
+              {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
             </button>
             <span className="small muted">Portal &bull; <b>{ROLE_LABEL[user.role]}</b></span>
           </div>

@@ -2,7 +2,8 @@
 import Link from 'next/link';
 import { useApp } from '@/components/Providers';
 import { img } from '@/lib/api';
-import { Building2, LayoutDashboard, LogIn } from 'lucide-react';
+import { LayoutDashboard, LogIn } from 'lucide-react';
+import BrandLogo from '@/components/BrandLogo';
 
 export function Avatar({ user, size }) {
   const p = user?.photo;
@@ -21,10 +22,7 @@ export default function Navbar() {
     <header className="nav">
       <div className="container">
         <Link href="/" className="logo">
-          <div className="logo-mark">
-            <Building2 size={19} strokeWidth={2.2} />
-          </div>
-          <span>SIMKOS</span>
+          <BrandLogo size={36} />
         </Link>
         <nav className="nav-links">
           {user ? (
