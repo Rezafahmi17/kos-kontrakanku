@@ -1,15 +1,84 @@
 require('dotenv').config();
-const mysql = require('mysql2/promise');
+const { Pool, types } = require('pg');
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'simkos',
-  waitForConnections: true,
-  connectionLimit: 10,
-  dateStrings: true,
-});
+// Pastikan COUNT(*) (INT8), NUMERIC/DECIMAL, dan DATE konsisten sebagai Number / string YYYY-MM-DD
+types.setTypeParser(20, (v) => (v === null ? null : Number(v)));
+types.setTypeParser(1700, (v) => (v === null ? null : Number(v)));
+types.setTypeParser(1082, (v) => v);
 
-module.exports = pool;
+const connectionString = (process.env.DATABASE_URL || '').trim();
+const isLocalUrl =
+  !connectionString ||
+  /@(localhost|127\.0\.0\.1)(:|\/)/i.test(connectionString);
+
+const pool = new Pool(
+  connectionString
+    ? {
+        connectionString,
+        ssl: isLocalUrl && !/sslmode=require/i.test(connectionString)
+          ? false
+          : { rejectUnauthorized: false },
+        max: 10,
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 15000,
+      }
+    : {
+        host: process.env.PGHOST || '127.0.0.1',
+        port: Number(process.env.PGPORT || 5432),
+        user: process.env.PGUSER || 'postgres',
+        password: process.env.PGPASSWORD || '',
+        database: process.env.PGDATABASE || 'simkos',
+        ssl: process.env.PGSSLMODE === 'require' ? { rejectUnauthorized: false } : false,
+        max: 10,
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 15000,
+      }
+);
+
+function convertPlaceholders(sql) {
+  let out = '';
+  let idx = 0;
+  let inSingle = false;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (ch === "'") {
+      out += ch;
+      if (inSingle && sql[i + 1] === "'") {
+        out += "'";
+        i += 1;
+      } else {
+        inSingle = !inSingle;
+      }
+    } else if (ch === '?' && !inSingle) {
+      idx += 1;
+      out += `$${idx}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+async function query(sql, params = []) {
+  let pgSql = convertPlaceholders(sql);
+  const trimmed = pgSql.trim();
+  const isInsert = /^INSERT\s+INTO\s+/i.test(trimmed);
+  const hasReturning = /\bRETURNING\b/i.test(trimmed);
+  const isUploadedFiles = /^INSERT\s+INTO\s+uploaded_files\b/i.test(trimmed);
+
+  if (isInsert && !hasReturning && !isUploadedFiles) {
+    pgSql = `${trimmed.replace(/;+$/, '')} RETURNING id`;
+  }
+
+  const res = await pool.query(pgSql, params);
+  if (isInsert && !isUploadedFiles) {
+    return [{ insertId: res.rows[0]?.id ?? null, affectedRows: res.rowCount, rows: res.rows }, res];
+  }
+  return [res.rows, res];
+}
+
+async function rawQuery(sql, params = []) {
+  return pool.query(sql, params);
+}
+
+module.exports = { query, rawQuery, pool };

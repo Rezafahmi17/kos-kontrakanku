@@ -101,7 +101,7 @@ router.post('/forgot-password', async (req, res) => {
   const otp = String(crypto.randomInt(100000, 1000000));
   await db.query('DELETE FROM password_resets WHERE email=?', [u.email]);
   await db.query(
-    'INSERT INTO password_resets (email, token, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))',
+    "INSERT INTO password_resets (email, token, expires_at) VALUES (?, ?, NOW() + INTERVAL '15 minutes')",
     [u.email, otp]
   );
 

@@ -1,54 +1,180 @@
-// Membuat database + tabel, super admin, dan data demo.
+// Membuat tabel PostgreSQL (Neon), Super Admin, dan data demo lengkap.
 // Jalankan: npm run db:setup
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const mysql = require('mysql2/promise');
 const bcrypt = require('bcryptjs');
+const db = require('../src/config/db');
 
 (async () => {
-  const conn = await mysql.createConnection({
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: Number(process.env.DB_PORT || 3306),
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    multipleStatements: true,
-  });
-  const dbName = process.env.DB_NAME || 'simkos';
-  let sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8').replace(/simkos/g, dbName);
-  await conn.query(sql);
-  await conn.query(`USE \`${dbName}\``);
-  console.log('Tabel siap.');
+  const schemaPath = path.join(__dirname, '..', 'schema.postgres.sql');
+  const sql = fs.readFileSync(schemaPath, 'utf8');
+  await db.rawQuery(sql);
+  console.log('Tabel PostgreSQL siap.');
 
   const hash = (p) => bcrypt.hashSync(p, 10);
-  const [adm] = await conn.query("SELECT id FROM users WHERE role='super_admin' LIMIT 1");
+
+  const [adm] = await db.query("SELECT id FROM users WHERE role='super_admin' LIMIT 1");
   if (!adm.length) {
-    await conn.query("INSERT INTO users (name,email,password,role,status) VALUES (?,?,?, 'super_admin','active')", [
-      process.env.SUPERADMIN_NAME || 'Super Admin', process.env.SUPERADMIN_EMAIL || 'admin@simkos.com', hash(process.env.SUPERADMIN_PASSWORD || 'admin123')]);
-    console.log('Super Admin dibuat:', process.env.SUPERADMIN_EMAIL || 'admin@simkos.com');
+    const email = process.env.SUPERADMIN_EMAIL || 'admin@simkos.com';
+    await db.query(
+      "INSERT INTO users (name,email,password,role,status) VALUES (?,?,?, 'super_admin','active')",
+      [
+        process.env.SUPERADMIN_NAME || 'Super Admin',
+        email,
+        hash(process.env.SUPERADMIN_PASSWORD || 'admin123'),
+      ]
+    );
+    console.log('Super Admin dibuat:', email);
   }
 
-  const [exist] = await conn.query('SELECT COUNT(*) c FROM properties');
+  const [exist] = await db.query('SELECT COUNT(*) c FROM properties');
   if (!exist[0].c && !process.argv.includes('--no-demo')) {
-    const [t] = await conn.query("INSERT INTO users (name,email,password,phone,role,status) VALUES ('Bu Sari (Tenan Demo)','tenan@simkos.com',?,'081234567890','tenant','active')", [hash('tenan123')]);
-    await conn.query("INSERT INTO users (name,email,password,phone,role,status) VALUES ('Budi Customer','customer@simkos.com',?,'081298765432','customer','active')", [hash('customer123')]);
-    await conn.query("INSERT INTO users (name,email,password,phone,role,status) VALUES ('Tenan Baru (Menunggu)','tenanbaru@simkos.com',?,'081311112222','tenant','pending')", [hash('tenan123')]);
-    const tid = t.insertId;
-    const [p1] = await conn.query(
-      "INSERT INTO properties (tenant_id,name,type,description,address,city,latitude,longitude,whatsapp,rules) VALUES (?,?,?,?,?,?,?,?,?,?)",
-      [tid, 'Kos Melati Putri', 'kos', 'Kos nyaman dan bersih dekat kampus, lingkungan aman 24 jam.', 'Jl. Melati No. 12, Sukun', 'Malang', -7.9797, 112.6304, '6281234567890', 'Khusus putri. Tamu dilarang menginap. Jam malam 22.00.']);
-    const [p2] = await conn.query(
-      "INSERT INTO properties (tenant_id,name,type,description,address,city,latitude,longitude,whatsapp,rules) VALUES (?,?,?,?,?,?,?,?,?,?)",
-      [tid, 'Kontrakan Griya Asri', 'kontrakan', 'Rumah kontrakan 2 kamar tidur, cocok untuk keluarga kecil.', 'Jl. Raya Asri Blok C No. 5', 'Malang', -7.9666, 112.6326, '6281234567890', 'Maksimal 5 penghuni. Dilarang membuka usaha berisik.']);
-    for (const f of ['WiFi', 'AC', 'Kamar Mandi Dalam', 'Kasur & Lemari', 'Parkir Motor', 'Dapur Bersama']) await conn.query('INSERT INTO property_facilities (property_id,name) VALUES (?,?)', [p1.insertId, f]);
-    for (const f of ['2 Kamar Tidur', 'Carport Mobil', 'Dapur', 'Air PDAM', 'Listrik 2200W']) await conn.query('INSERT INTO property_facilities (property_id,name) VALUES (?,?)', [p2.insertId, f]);
-    for (const [n, pr, s] of [['Kamar A1', 1200000, '3x4 m'], ['Kamar A2', 1200000, '3x4 m'], ['Kamar B1', 1500000, '4x4 m']])
-      await conn.query('INSERT INTO rooms (property_id,name,price,size) VALUES (?,?,?,?)', [p1.insertId, n, pr, s]);
-    await conn.query('INSERT INTO rooms (property_id,name,price,size) VALUES (?,?,?,?)', [p2.insertId, 'Unit Rumah 1', 2500000, '6x9 m']);
+    const ensureUser = async (name, email, pass, phone, role, status) => {
+      const [u] = await db.query('SELECT id FROM users WHERE email=?', [email]);
+      if (u.length) return u[0].id;
+      const [ins] = await db.query(
+        'INSERT INTO users (name,email,password,phone,role,status) VALUES (?,?,?,?,?,?)',
+        [name, email, hash(pass), phone, role, status]
+      );
+      return ins.insertId;
+    };
+
+    const tenantId = await ensureUser('Bu Sari (Tenan Demo)', 'tenan@simkos.com', 'tenan123', '081234567890', 'tenant', 'active');
+    const customerId = await ensureUser('Budi Customer', 'customer@simkos.com', 'customer123', '081298765432', 'customer', 'active');
+    await ensureUser('Tenan Baru (Menunggu)', 'tenanbaru@simkos.com', 'tenan123', '081311112222', 'tenant', 'pending');
+
+    const props = [
+      {
+        name: 'Kos Melati Putri Eksklusif',
+        type: 'kos',
+        description: 'Kos putri eksklusif dengan suasana asri, bersih, dan tenang. Hanya 5 menit dari kampus ternama. Dilengkapi keamanan 24 jam dengan akses kartu, lingkungan ramah dan kondusif untuk belajar maupun istirahat.',
+        address: 'Jl. Melati No. 12, Sukun',
+        city: 'Malang',
+        latitude: -7.9797,
+        longitude: 112.6304,
+        whatsapp: '6281234567890',
+        rules: 'Khusus mahasiswi / karyawati. Batas berkunjung pukul 22.00 WIB. Dilarang merokok di dalam kamar.',
+        photos: [
+          'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1598928506311-c55ded91a20c?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=900&q=80',
+        ],
+        facilities: ['WiFi Fiber 100 Mbps', 'AC Silent', 'Kamar Mandi Dalam & Water Heater', 'Springbed', 'Meja Belajar & Lemari', 'Dapur Bersama Lengkap', 'Parkir Motor Tertutup', 'CCTV 24 Jam'],
+        rooms: [
+          { name: 'Kamar Mawar 101', price: 1200000, size: '3.5 x 4 m', desc: 'Lantai 1, jendela menghadap taman' },
+          { name: 'Kamar Mawar 102', price: 1200000, size: '3.5 x 4 m', desc: 'Lantai 1, dekat area santai' },
+          { name: 'Kamar VIP Melati 201', price: 1500000, size: '4 x 4.5 m', desc: 'Lantai 2, balkon pribadi & kulkas mini' },
+        ],
+        reviews: [{ rating: 5, comment: 'Sangat nyaman dan aman! Dekat banget ke kampus, wifi stabil buat nugas.' }],
+      },
+      {
+        name: 'Kontrakan Griya Asri Harmoni',
+        type: 'kontrakan',
+        description: 'Rumah kontrakan modern minimalis siap huni. Berada di dalam perumahan berpagar dengan one-gate system. Cocok untuk keluarga muda atau eksekutif.',
+        address: 'Jl. Raya Asri Blok C No. 5',
+        city: 'Malang',
+        latitude: -7.9666,
+        longitude: 112.6326,
+        whatsapp: '6281234567890',
+        rules: 'Maksimal 5 orang penghuni. Wajib menjaga kerukunan antar tetangga.',
+        photos: [
+          'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?auto=format&fit=crop&w=900&q=80',
+        ],
+        facilities: ['2 Kamar Tidur Luas', 'Carport Mobil Kanopi', 'Ruang Tamu & Keluarga', 'Dapur Meja Granit', 'Listrik PLN 2200W', 'Air PDAM & Tandon', 'Security Perumahan 24 Jam'],
+        rooms: [
+          { name: 'Unit Rumah Blok C5 (Lengkap)', price: 2500000, size: 'LT 90m² / LB 60m²', desc: '2 Kamar Tidur, 1 Kamar Mandi, Dapur, Carport' },
+        ],
+        reviews: [{ rating: 5, comment: 'Rumahnya bersih, lingkungan tetangga ramah, air lancar, pemilik responsif.' }],
+      },
+      {
+        name: 'Kos Eksekutif Urban Stay',
+        type: 'kos',
+        description: 'Hunian kos modern bernuansa hotel dengan konsep industrial minimalist. Dilengkapi fasilitas penunjang WFH lengkap dan rooftop view kota.',
+        address: 'Jl. Raya Darmo Indah No. 45',
+        city: 'Surabaya',
+        latitude: -7.2891,
+        longitude: 112.7344,
+        whatsapp: '6281234567890',
+        rules: 'Bebas jam malam dengan smart access card. Menjaga kebersihan area komunal.',
+        photos: [
+          'https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1507652313519-d4e9174996dd?auto=format&fit=crop&w=900&q=80',
+        ],
+        facilities: ['WiFi 150 Mbps', 'Smart TV Android', 'AC Inverter', 'Water Heater', 'Meja Kerja Ergonomis', 'Rooftop Lounge', 'Parkir Mobil & Motor'],
+        rooms: [
+          { name: 'Studio Suite 201', price: 2100000, size: '4 x 5 m', desc: 'Springbed Queen Size, Smart TV 32 Inch, Meja Kerja' },
+          { name: 'Studio Suite 202', price: 2100000, size: '4 x 5 m', desc: 'Springbed Queen Size, City View' },
+        ],
+        reviews: [{ rating: 5, comment: 'Tempat paling nyaman buat kerja remote! Internet kencang, kasur hotel.' }],
+      },
+      {
+        name: 'Kontrakan Minimalis Asri Lavender',
+        type: 'kontrakan',
+        description: 'Kontrakan asri dengan halaman hijau luas di kawasan sejuk Kaliurang. Cocok bagi keluarga atau pekerja yang menginginkan ketenangan.',
+        address: 'Jl. Kaliurang KM 9, Sleman',
+        city: 'Yogyakarta',
+        latitude: -7.7123,
+        longitude: 110.4056,
+        whatsapp: '6281234567890',
+        rules: 'Menjaga ketenangan lingkungan. Dilarang mengadakan pesta berisik.',
+        photos: [
+          'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1600565193348-f74bd3c7ccdf?auto=format&fit=crop&w=900&q=80',
+        ],
+        facilities: ['3 Kamar Tidur', '2 Kamar Mandi', 'Taman Depan & Belakang', 'Dapur Modern', 'Carport 2 Mobil', 'Udara Sejuk Alami'],
+        rooms: [
+          { name: 'Rumah Lavender Kaliurang', price: 3200000, size: 'LT 120m² / LB 85m²', desc: '3 Kamar Tidur, 2 Kamar Mandi, Halaman Rumput' },
+        ],
+        reviews: [{ rating: 5, comment: 'Halamannya luas banget, udara sejuk khas Kaliurang, rumah bersih terawat.' }],
+      },
+      {
+        name: 'Kos Putra Kampus Hemat',
+        type: 'kos',
+        description: 'Kos putra ekonomis dan strategis tepat di dekat kampus. Fasilitas lengkap tanpa biaya tambahan, bebas jam malam.',
+        address: 'Jl. Bendungan Sigura-gura No. 18',
+        city: 'Malang',
+        latitude: -7.9545,
+        longitude: 112.6123,
+        whatsapp: '6281234567890',
+        rules: 'Khusus mahasiswa / pekerja putra. Menjaga kebersihan bersama.',
+        photos: [
+          'https://images.unsplash.com/photo-1540518614846-7ede433c4ef7?auto=format&fit=crop&w=900&q=80',
+          'https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?auto=format&fit=crop&w=900&q=80',
+        ],
+        facilities: ['WiFi Gratis 24 Jam', 'Kasur Busa Tebal', 'Lemari & Meja Belajar', 'Kamar Mandi Bersih', 'Dapur Bersama', 'Parkir Motor Luas'],
+        rooms: [
+          { name: 'Kamar Sigura 1', price: 750000, size: '3 x 3 m', desc: 'Lantai 1, sirkulasi udara baik' },
+          { name: 'Kamar Sigura 2', price: 750000, size: '3 x 3 m', desc: 'Lantai 2, tenang & tidak bising' },
+        ],
+        reviews: [{ rating: 5, comment: 'Harganya sangat bersahabat buat kantong mahasiswa, jalan kaki ke kampus cuma 3 menit!' }],
+      },
+    ];
+
+    for (const item of props) {
+      const [ins] = await db.query(
+        'INSERT INTO properties (tenant_id,name,type,description,address,city,latitude,longitude,whatsapp,rules) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [tenantId, item.name, item.type, item.description, item.address, item.city, item.latitude, item.longitude, item.whatsapp, item.rules]
+      );
+      const pid = ins.insertId;
+      for (const ph of item.photos) await db.query('INSERT INTO property_photos (property_id,path) VALUES (?,?)', [pid, ph]);
+      for (const fc of item.facilities) await db.query('INSERT INTO property_facilities (property_id,name) VALUES (?,?)', [pid, fc]);
+      for (const rm of item.rooms) await db.query('INSERT INTO rooms (property_id,name,price,size,description) VALUES (?,?,?,?,?)', [pid, rm.name, rm.price, rm.size, rm.desc]);
+      for (const rv of item.reviews) {
+        await db.query(
+          'INSERT INTO reviews (property_id,customer_id,rating,comment) VALUES (?,?,?,?) ON CONFLICT (property_id, customer_id) DO UPDATE SET rating = EXCLUDED.rating, comment = EXCLUDED.comment',
+          [pid, customerId, rv.rating, rv.comment]
+        );
+      }
+    }
     console.log('Data demo dibuat (tenan@simkos.com / tenan123, customer@simkos.com / customer123).');
   }
-  await conn.end();
-  console.log('Selesai.');
+
+  await db.pool.end();
+  console.log('Setup database PostgreSQL selesai.');
 })().catch((e) => {
   console.error('Gagal setup database:', e.message);
   process.exit(1);

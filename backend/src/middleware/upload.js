@@ -1,35 +1,30 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const db = require('../config/db');
 
-const dir = path.join(__dirname, '..', '..', 'uploads');
-fs.mkdirSync(dir, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, dir),
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    cb(null, `${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    if (/^image\/(jpeg|png|webp|gif)$/.test(file.mimetype)) return cb(null, true);
-    cb(new Error('Hanya file gambar (jpg, png, webp, gif) yang diizinkan'));
-  },
-});
+const localDir = path.join(__dirname, '..', '..', 'uploads');
+const storage = multer.memoryStorage();
 
 const isImage = (mime) => /^image\/(jpeg|png|webp|gif)$/.test(mime);
 const isPdf = (file) =>
   ['application/pdf', 'application/x-pdf'].includes(file.mimetype) &&
   path.extname(file.originalname).toLowerCase() === '.pdf';
 
-const uploadDocs = multer({
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+
+const rawUpload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: MAX_FILE_BYTES },
+  fileFilter: (req, file, cb) => {
+    if (isImage(file.mimetype)) return cb(null, true);
+    cb(new Error('Hanya file gambar (jpg, png, webp, gif) yang diizinkan'));
+  },
+});
+
+const rawUploadDocs = multer({
+  storage,
+  limits: { fileSize: MAX_FILE_BYTES },
   fileFilter: (req, file, cb) => {
     if (file.fieldname === 'agreement_pdf') {
       if (isPdf(file)) return cb(null, true);
@@ -43,9 +38,53 @@ const uploadDocs = multer({
   },
 });
 
-const removeFile = (p) => {
-  if (!p) return;
-  fs.unlink(path.join(dir, path.basename(p)), () => {});
+async function saveFileToDb(file) {
+  const ext = path.extname(file.originalname || '').toLowerCase() || '.bin';
+  const filename = `${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`;
+  await db.rawQuery(
+    'INSERT INTO uploaded_files (filename, mime_type, data) VALUES ($1, $2, $3)',
+    [filename, file.mimetype || 'application/octet-stream', file.buffer]
+  );
+  file.filename = filename;
+  return filename;
+}
+
+function wrapMulter(middleware) {
+  return (req, res, next) => {
+    middleware(req, res, async (err) => {
+      if (err) return next(err);
+      try {
+        if (req.file) {
+          await saveFileToDb(req.file);
+        } else if (Array.isArray(req.files)) {
+          for (const f of req.files) await saveFileToDb(f);
+        } else if (req.files && typeof req.files === 'object') {
+          for (const list of Object.values(req.files)) {
+            for (const f of list) await saveFileToDb(f);
+          }
+        }
+        next();
+      } catch (dbErr) {
+        next(dbErr);
+      }
+    });
+  };
+}
+
+const upload = {
+  single: (field) => wrapMulter(rawUpload.single(field)),
+  array: (field, max) => wrapMulter(rawUpload.array(field, max)),
 };
 
-module.exports = { upload, uploadDocs, removeFile };
+const uploadDocs = {
+  fields: (fields) => wrapMulter(rawUploadDocs.fields(fields)),
+};
+
+const removeFile = (p) => {
+  if (!p || /^https?:\/\//i.test(p)) return;
+  const base = path.basename(p);
+  db.rawQuery('DELETE FROM uploaded_files WHERE filename = $1', [base]).catch(() => {});
+  fs.unlink(path.join(localDir, base), () => {});
+};
+
+module.exports = { upload, uploadDocs, removeFile, localDir };

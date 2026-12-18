@@ -9,13 +9,13 @@ router.get('/chat/conversations', auth, async (req, res) => {
   const u = req.user;
   if (u.role === 'customer') {
     const [rows] = await db.query(
-      `SELECT p.id property_id, p.name property_name, t.name other_name, t.photo other_photo, ? customer_id,
+      `SELECT p.id property_id, p.name property_name, t.name other_name, t.photo other_photo, CAST(? AS INTEGER) AS customer_id,
         (SELECT body FROM messages WHERE property_id=p.id AND customer_id=? ORDER BY id DESC LIMIT 1) last_message,
         (SELECT created_at FROM messages WHERE property_id=p.id AND customer_id=? ORDER BY id DESC LIMIT 1) last_at,
         (SELECT COUNT(*) FROM messages WHERE property_id=p.id AND customer_id=? AND sender_id<>? AND is_read=0) unread
        FROM properties p JOIN users t ON t.id=p.tenant_id
        WHERE EXISTS (SELECT 1 FROM messages m WHERE m.property_id=p.id AND m.customer_id=?)
-       ORDER BY last_at DESC`, [u.id, u.id, u.id, u.id, u.id, u.id]);
+       ORDER BY last_at DESC NULLS LAST`, [u.id, u.id, u.id, u.id, u.id, u.id]);
     return res.json(rows);
   }
   if (u.role === 'tenant') {
@@ -25,7 +25,7 @@ router.get('/chat/conversations', auth, async (req, res) => {
         (SELECT created_at FROM messages WHERE property_id=p.id AND customer_id=c.id ORDER BY id DESC LIMIT 1) last_at,
         (SELECT COUNT(*) FROM messages WHERE property_id=p.id AND customer_id=c.id AND sender_id=c.id AND is_read=0) unread
        FROM properties p JOIN users c ON c.id IN (SELECT DISTINCT customer_id FROM messages WHERE property_id=p.id)
-       WHERE p.tenant_id=? ORDER BY last_at DESC`, [u.id]);
+       WHERE p.tenant_id=? ORDER BY last_at DESC NULLS LAST`, [u.id]);
     return res.json(rows);
   }
   res.json([]);

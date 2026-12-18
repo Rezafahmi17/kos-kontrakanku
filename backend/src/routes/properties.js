@@ -10,7 +10,7 @@ const SUMMARY_SQL = `SELECT p.*, u.name tenant_name,
   (SELECT MIN(price) FROM rooms WHERE property_id=p.id) min_price,
   (SELECT COUNT(*) FROM rooms WHERE property_id=p.id) total_rooms,
   (SELECT COUNT(*) FROM rooms WHERE property_id=p.id AND status='available') available_rooms,
-  (SELECT ROUND(AVG(rating),1) FROM reviews WHERE property_id=p.id) rating,
+  (SELECT ROUND(AVG(rating)::numeric, 1) FROM reviews WHERE property_id=p.id) rating,
   (SELECT COUNT(*) FROM reviews WHERE property_id=p.id) review_count
   FROM properties p JOIN users u ON u.id=p.tenant_id`;
 
@@ -44,8 +44,8 @@ router.get('/properties', async (req, res) => {
   const { q, type, city, min, max, available } = req.query;
   const where = ["u.status='active'"], params = [];
   if (type === 'kos' || type === 'kontrakan') { where.push('p.type=?'); params.push(type); }
-  if (city) { where.push('p.city LIKE ?'); params.push(`%${city}%`); }
-  if (q) { where.push('(p.name LIKE ? OR p.address LIKE ? OR p.city LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  if (city) { where.push('p.city ILIKE ?'); params.push(`%${city}%`); }
+  if (q) { where.push('(p.name ILIKE ? OR p.address ILIKE ? OR p.city ILIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   let [rows] = await db.query(`${SUMMARY_SQL} WHERE ${where.join(' AND ')} ORDER BY p.created_at DESC`, params);
   if (min) rows = rows.filter((r) => r.min_price !== null && Number(r.min_price) >= Number(min));
   if (max) rows = rows.filter((r) => r.min_price !== null && Number(r.min_price) <= Number(max));
@@ -72,7 +72,7 @@ router.post('/properties/:id/reviews', auth, role('customer'), async (req, res) 
   const [b] = await db.query("SELECT id FROM bookings WHERE property_id=? AND customer_id=? AND status IN ('approved','completed') LIMIT 1", [req.params.id, req.user.id]);
   if (!b.length) return res.status(403).json({ message: 'Hanya penyewa yang dapat memberi ulasan' });
   await db.query(
-    'INSERT INTO reviews (property_id,customer_id,rating,comment) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE rating=VALUES(rating), comment=VALUES(comment)',
+    'INSERT INTO reviews (property_id,customer_id,rating,comment) VALUES (?,?,?,?) ON CONFLICT (property_id, customer_id) DO UPDATE SET rating = EXCLUDED.rating, comment = EXCLUDED.comment',
     [req.params.id, req.user.id, r, comment || null]);
   res.json({ message: 'Terima kasih atas ulasan Anda' });
 });
@@ -180,7 +180,7 @@ router.get('/tenant/stats', ...tenant, async (req, res) => {
   const id = req.user.id;
   const one = async (sql) => (await db.query(sql, [id]))[0][0].c;
   const [monthly] = await db.query(
-    `SELECT DATE_FORMAT(pay.created_at,'%Y-%m') bulan, SUM(pay.amount) total FROM payments pay
+    `SELECT TO_CHAR(pay.created_at, 'YYYY-MM') AS bulan, SUM(pay.amount) AS total FROM payments pay
      JOIN bookings b ON b.id=pay.booking_id JOIN properties p ON p.id=b.property_id
      WHERE p.tenant_id=? AND pay.status='paid' GROUP BY bulan ORDER BY bulan DESC LIMIT 6`, [id]);
   res.json({
