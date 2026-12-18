@@ -73,6 +73,30 @@ CREATE TABLE IF NOT EXISTS account_status_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_status_logs_target ON account_status_logs (target_user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS external_identities (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider VARCHAR(30) NOT NULL CHECK (provider IN ('google', 'facebook', 'x')),
+  provider_user_id VARCHAR(150) NOT NULL,
+  provider_email VARCHAR(150) NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_external_identity UNIQUE (provider, provider_user_id),
+  CONSTRAINT uq_user_provider UNIQUE (user_id, provider)
+);
+CREATE INDEX IF NOT EXISTS idx_external_identities_user ON external_identities (user_id);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+  id SERIAL PRIMARY KEY,
+  state VARCHAR(128) NOT NULL UNIQUE,
+  provider VARCHAR(30) NOT NULL DEFAULT 'google',
+  role_hint VARCHAR(20) NOT NULL DEFAULT 'customer',
+  code VARCHAR(128) NULL UNIQUE,
+  profile_json TEXT NULL,
+  used SMALLINT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS properties (
   id SERIAL PRIMARY KEY,
   tenant_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

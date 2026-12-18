@@ -5,7 +5,7 @@ import Badge from '@/components/Badge';
 import { api, toForm } from '@/lib/api';
 import { PASSWORD_POLICY_TEXT, validatePassword, waktu } from '@/lib/format';
 import { useApp } from '@/components/Providers';
-import { Save, Camera, Lock, History, ShieldAlert, Monitor } from 'lucide-react';
+import { Save, Camera, Lock, History, ShieldAlert, Monitor, Link2, Unlink } from 'lucide-react';
 
 export default function Profil() {
   const { user, setUser, logout, toast } = useApp();
@@ -23,6 +23,8 @@ export default function Profil() {
 
   const [history, setHistory] = useState(null);
   const [sessions, setSessions] = useState([]);
+  const [identities, setIdentities] = useState([]);
+  const [linkForm, setLinkForm] = useState({ provider: 'google', provider_user_id: '', provider_email: '' });
   const [scope, setScope] = useState('mine');
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -38,7 +40,32 @@ export default function Profil() {
     api('/auth/sessions')
       .then((d) => setSessions(Array.isArray(d) ? d : []))
       .catch(() => setSessions([]));
+    api('/auth/external-identities')
+      .then((d) => setIdentities(Array.isArray(d) ? d : []))
+      .catch(() => setIdentities([]));
   }, []);
+
+  const linkProvider = async (e) => {
+    e.preventDefault();
+    try {
+      const d = await api('/auth/external-identities/link', { method: 'POST', body: linkForm });
+      toast(d.message);
+      setIdentities((prev) => [...prev, d]);
+      setLinkForm({ ...linkForm, provider_user_id: '', provider_email: '' });
+    } catch (e2) {
+      toast(e2.message, 'bad');
+    }
+  };
+
+  const unlinkProvider = async (id) => {
+    try {
+      const d = await api(`/auth/external-identities/${id}`, { method: 'DELETE' });
+      toast(d.message);
+      setIdentities((prev) => prev.filter((x) => x.id !== id));
+    } catch (e2) {
+      toast(e2.message, 'bad');
+    }
+  };
 
   const logoutAll = async () => {
     if (!confirm('Akhiri semua sesi aktif di seluruh perangkat (termasuk perangkat ini)?')) return;
@@ -215,6 +242,72 @@ export default function Profil() {
           </table>
           {sessions.length === 0 && <div className="empty">Tidak ada sesi aktif.</div>}
         </div>
+      </div>
+
+      <div className="card mb">
+        <div className="row between wrap mb">
+          <div className="row gap-s">
+            <Link2 size={18} className="muted" />
+            <div>
+              <h3>Akun Sosial Terhubung ({identities.length})</h3>
+              <p className="muted xs">Tautkan penyedia eksternal (Google, Facebook, X) ke akun lokal Anda</p>
+            </div>
+          </div>
+        </div>
+        {identities.length > 0 && (
+          <div className="table-wrap mb">
+            <table>
+              <thead>
+                <tr>
+                  <th>Penyedia</th>
+                  <th>ID Penyedia</th>
+                  <th>Email</th>
+                  <th>Ditautkan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {identities.map((item) => (
+                  <tr key={item.id}>
+                    <td className="small"><b style={{ textTransform: 'uppercase' }}>{item.provider}</b></td>
+                    <td className="small"><code>{item.provider_user_id}</code></td>
+                    <td className="small muted">{item.provider_email || '-'}</td>
+                    <td className="small muted">{waktu(item.created_at)}</td>
+                    <td>
+                      <button type="button" className="btn ghost sm" onClick={() => unlinkProvider(item.id)}>
+                        <Unlink size={13} />
+                        <span>Putus</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <form onSubmit={linkProvider} className="grid3" style={{ alignItems: 'end', gap: 10 }}>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>Penyedia</label>
+            <select value={linkForm.provider} onChange={(e) => setLinkForm({ ...linkForm, provider: e.target.value })}>
+              <option value="google">Google</option>
+              <option value="facebook">Facebook</option>
+              <option value="x">X</option>
+            </select>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>ID Pengguna di Penyedia</label>
+            <input
+              required
+              placeholder="Contoh: fb-123456789"
+              value={linkForm.provider_user_id}
+              onChange={(e) => setLinkForm({ ...linkForm, provider_user_id: e.target.value })}
+            />
+          </div>
+          <button type="submit" className="btn primary">
+            <Link2 size={15} />
+            <span>Tautkan Akun</span>
+          </button>
+        </form>
       </div>
 
       <div className="card">
