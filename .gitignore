@@ -5,3 +5,4 @@ frontend/.env*.local
 /package-lock.json
 backend/uploads/*
 !backend/uploads/.gitkeep
+backend/backups/*

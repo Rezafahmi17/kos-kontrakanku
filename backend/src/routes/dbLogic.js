@@ -5,6 +5,7 @@
 const router = require('express').Router();
 const db = require('../config/db');
 const { auth, role } = require('../middleware/auth');
+const queryCache = require('../utils/queryCache');
 
 // Peta kode kesalahan terstruktur dari stored procedure -> status HTTP & pesan ramah (Fitur 65)
 const SP_ERROR_MAP = {
@@ -192,6 +193,170 @@ router.post('/batch/assess-late-fees', async (req, res) => {
     as_of_date: asOfDate,
     processed_count: Number(out.o_processed || 0),
     total_fee_assessed: Number(out.o_total_fee || 0),
+  });
+});
+
+// Fitur 77: Pengujian konkurensi dua sesi serentak dengan penguncian baris (SELECT ... FOR UPDATE)
+router.post('/stocks/:id/claim', async (req, res) => {
+  const stockId = Number(req.params.id);
+  const qty = Math.max(Number(req.body.qty || 1), 1);
+  const holdMs = Math.min(Math.max(Number(req.body.hold_ms || 0), 0), 500);
+
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const rowRes = await client.query(
+      'SELECT id, item_name, stock_qty FROM facility_stocks WHERE id = $1 FOR UPDATE',
+      [stockId]
+    );
+    if (!rowRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Data stok tidak ditemukan' });
+    }
+    const item = rowRes.rows[0];
+    if (holdMs > 0) {
+      await new Promise((r) => setTimeout(r, holdMs));
+    }
+    if (Number(item.stock_qty) < qty) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        claimed: false,
+        remaining_stock: Number(item.stock_qty),
+        message: `Stok "${item.item_name}" tidak mencukupi (tersisa ${item.stock_qty})`,
+      });
+    }
+    const upd = await client.query(
+      'UPDATE facility_stocks SET stock_qty = stock_qty - $1 WHERE id = $2 RETURNING id, item_name, stock_qty',
+      [qty, stockId]
+    );
+    await client.query('COMMIT');
+    res.json({
+      claimed: true,
+      claimed_qty: qty,
+      remaining_stock: Number(upd.rows[0].stock_qty),
+      item: upd.rows[0],
+    });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+});
+
+// Fitur 115: Kueri berat dengan cache sementara (TTL) dan invalidasi otomatis saat data berubah
+router.get('/heavy-summary', async (req, res) => {
+  const city = String(req.query.city || '').trim();
+  const cacheKey = `ledger:heavy-summary:${city || 'ALL'}`;
+  const t0 = process.hrtime.bigint();
+
+  const cachedVal = queryCache.get(cacheKey);
+  if (cachedVal) {
+    const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6;
+    return res.json({
+      cached: true,
+      elapsed_ms: Number(elapsedMs.toFixed(3)),
+      cache_stats: queryCache.getStats(),
+      data: cachedVal,
+    });
+  }
+
+  const [rows] = city
+    ? await db.readQuery(
+        `SELECT category, status, COUNT(*)::int AS row_count, COALESCE(SUM(amount), 0)::numeric(16,2) AS total_amount
+         FROM rental_ledger_entries
+         WHERE city = ?
+         GROUP BY category, status
+         ORDER BY total_amount DESC`,
+        [city]
+      )
+    : await db.readQuery(
+        `SELECT category, status, COUNT(*)::int AS row_count, COALESCE(SUM(amount), 0)::numeric(16,2) AS total_amount
+         FROM rental_ledger_entries
+         GROUP BY category, status
+         ORDER BY total_amount DESC`
+      );
+
+  const totalRows = rows.reduce((s, r) => s + Number(r.row_count || 0), 0);
+  const grandTotal = Number(rows.reduce((s, r) => s + Number(r.total_amount || 0), 0).toFixed(2));
+  const payload = { city: city || 'ALL', total_rows: totalRows, grand_total: grandTotal, breakdown: rows };
+  queryCache.set(cacheKey, payload, 60000);
+
+  const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6;
+  res.json({
+    cached: false,
+    elapsed_ms: Number(elapsedMs.toFixed(3)),
+    cache_stats: queryCache.getStats(),
+    data: payload,
+  });
+});
+
+// Menulis data baru ke buku besar -> otomatis membuang (invalidate) cache lama (Fitur 115)
+router.post('/ledger-entry', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const propertyCode = String(req.body.property_code || 'KOS-0001').trim();
+  const city = String(req.body.city || 'Bandar Lampung').trim();
+  const category = req.body.category === 'kontrakan' ? 'kontrakan' : 'kos';
+  const status = ['paid', 'pending', 'overdue', 'cancelled'].includes(req.body.status) ? req.body.status : 'paid';
+  const amount = Number(req.body.amount || 0);
+  const entryDate = req.body.entry_date || '2026-05-15';
+
+  const [ins] = await db.query(
+    `INSERT INTO rental_ledger_entries (org_id, property_code, city, category, status, amount, entry_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?::date) RETURNING id, entry_date, amount`,
+    [orgId, propertyCode, city, category, status, amount, entryDate]
+  );
+  const invalidated = queryCache.invalidatePrefix('ledger:');
+  res.status(201).json({
+    entry: ins.rows[0],
+    cache_invalidated: invalidated,
+  });
+});
+
+// Fitur 74: Daftar query lambat & rencana tindak lanjut berprioritas
+router.get('/slow-queries', async (req, res) => {
+  const [rows] = await db.query('SELECT * FROM slow_query_logs ORDER BY id DESC LIMIT 50');
+  res.json(rows);
+});
+
+// Fitur 116: Pemeriksaan replikasi tulis (primary) -> baca (replica) & pengukuran jeda replikasi
+router.post('/replication-check', async (req, res) => {
+  const marker = `rep-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const t0 = process.hrtime.bigint();
+  const [ins] = await db.query(
+    `INSERT INTO replication_lag_logs (marker_code, primary_written_at, replica_mode)
+     VALUES (?, NOW(), ?) RETURNING id, marker_code, primary_written_at`,
+    [marker, db.replicaInfo().mode]
+  );
+  const logId = ins.rows[0].id;
+
+  // Baca kembali dari pool read replica hingga muncul (maks 20 percobaan)
+  let found = null;
+  for (let i = 0; i < 20; i++) {
+    const [r] = await db.readQuery('SELECT id, marker_code, primary_written_at FROM replication_lag_logs WHERE id = ?', [logId]);
+    if (r.length) {
+      found = r[0];
+      break;
+    }
+    await new Promise((ok) => setTimeout(ok, 25));
+  }
+  const lagMs = Number((Number(process.hrtime.bigint() - t0) / 1e6).toFixed(2));
+  const [[pgRec]] = await db.readQuery(
+    'SELECT pg_is_in_recovery() AS in_recovery, pg_last_xact_replay_timestamp() AS last_replay_ts'
+  );
+
+  await db.query(
+    'UPDATE replication_lag_logs SET replica_read_at = NOW(), lag_ms = ? WHERE id = ?',
+    [lagMs, logId]
+  );
+
+  res.json({
+    marker_code: marker,
+    visible_on_replica: Boolean(found),
+    lag_ms: lagMs,
+    replica_info: db.replicaInfo(),
+    pg_in_recovery: pgRec.in_recovery,
+    pg_last_replay_ts: pgRec.last_replay_ts,
   });
 });
 

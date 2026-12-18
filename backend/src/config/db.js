@@ -35,6 +35,53 @@ const pool = new Pool(
       }
 );
 
+const replicaUrl = (process.env.DATABASE_REPLICA_URL || '').trim();
+const isSeparateReplica = Boolean(replicaUrl && replicaUrl !== connectionString);
+const replicaPool = new Pool(
+  (replicaUrl || connectionString)
+    ? {
+        connectionString: replicaUrl || connectionString,
+        ssl: isLocalUrl && !/sslmode=require/i.test(replicaUrl || connectionString)
+          ? false
+          : { rejectUnauthorized: false },
+        max: 10,
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 15000,
+      }
+    : {
+        host: process.env.PGHOST || '127.0.0.1',
+        port: Number(process.env.PGPORT || 5432),
+        user: process.env.PGUSER || 'postgres',
+        password: process.env.PGPASSWORD || '',
+        database: process.env.PGDATABASE || 'simkos',
+        ssl: process.env.PGSSLMODE === 'require' ? { rejectUnauthorized: false } : false,
+        max: 10,
+      }
+);
+
+function getSlowThresholdMs() {
+  return Number(process.env.SLOW_QUERY_MS || 500);
+}
+
+function maybeLogSlowQuery(sql, durationMs) {
+  const threshold = getSlowThresholdMs();
+  if (durationMs < threshold) return;
+  if (/slow_query_logs/i.test(sql)) return;
+  pool
+    .query(
+      `INSERT INTO slow_query_logs (query_label, sql_text, duration_ms, threshold_ms, priority, follow_up_action)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        'auto_monitor',
+        String(sql).replace(/\s+/g, ' ').slice(0, 1000),
+        Number(durationMs.toFixed(2)),
+        threshold,
+        durationMs >= threshold * 3 ? 'high' : 'medium',
+        'Periksa rencana EXPLAIN ANALYZE dan tambahkan indeks komposit atau cache',
+      ]
+    )
+    .catch(() => {});
+}
 function convertPlaceholders(sql) {
   let out = '';
   let idx = 0;
@@ -70,11 +117,29 @@ async function query(sql, params = []) {
     pgSql = `${trimmed.replace(/;+$/, '')} RETURNING id`;
   }
 
+  const t0 = Date.now();
   const res = await pool.query(pgSql, params);
+  maybeLogSlowQuery(pgSql, Date.now() - t0);
   if (isInsert && !isUploadedFiles) {
     return [{ insertId: res.rows[0]?.id ?? null, affectedRows: res.rowCount, rows: res.rows }, res];
   }
   return [res.rows, res];
+}
+
+// Fitur 116: Query baca diarahkan ke pool Read Replica (DATABASE_REPLICA_URL)
+async function readQuery(sql, params = []) {
+  const pgSql = convertPlaceholders(sql);
+  const t0 = Date.now();
+  const res = await replicaPool.query(pgSql, params);
+  maybeLogSlowQuery(pgSql, Date.now() - t0);
+  return [res.rows, res];
+}
+
+function replicaInfo() {
+  return {
+    separate_replica_configured: isSeparateReplica,
+    mode: isSeparateReplica ? 'streaming_read_replica' : 'dedicated_read_pool',
+  };
 }
 
 async function rawQuery(sql, params = []) {
@@ -119,4 +184,4 @@ async function queryAsRole(appRole, sql, params = []) {
   }
 }
 
-module.exports = { query, rawQuery, queryAsRole, DB_ROLE_MAP, pool };
+module.exports = { query, rawQuery, readQuery, replicaInfo, queryAsRole, DB_ROLE_MAP, pool, replicaPool };
