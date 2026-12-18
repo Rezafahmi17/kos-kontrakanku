@@ -5,6 +5,7 @@ const db = require('../config/db');
 const { auth, sign } = require('../middleware/auth');
 const { upload, uploadDocs, removeFile } = require('../middleware/upload');
 const { notify, logActivity, sendMail } = require('../utils/notify');
+const { logActivityEvent, sendSecurityNotice } = require('../utils/securityAudit');
 const { validatePassword } = require('../utils/passwordPolicy');
 const {
   getProviderConfig,
@@ -48,10 +49,42 @@ function getClientDevice(req) {
 
 async function recordLogin(req, userId, email, result, reason) {
   try {
+    const ip = getClientIp(req);
+    const device = getClientDevice(req);
+    let isNewDevice = false;
+    if (result === 'success' && userId) {
+      const [prev] = await db.query(
+        "SELECT id FROM login_history WHERE user_id=? AND device=? AND result='success' LIMIT 1",
+        [userId, device]
+      );
+      isNewDevice = prev.length === 0;
+    }
     await db.query(
       'INSERT INTO login_history (user_id,email,ip_address,device,result,reason) VALUES (?,?,?,?,?,?)',
-      [userId || null, email || '-', getClientIp(req), getClientDevice(req), result, reason || null]
+      [userId || null, email || '-', ip, device, result, reason || null]
     );
+    if (result === 'success' && userId) {
+      await logActivityEvent({
+        userId,
+        action: 'login_success',
+        targetTable: 'users',
+        targetId: userId,
+        pagePath: '/login',
+        httpMethod: req.method,
+        ipAddress: ip,
+        meta: { device, reason },
+      });
+      if (isNewDevice) {
+        await sendSecurityNotice({
+          userId,
+          eventType: 'new_device_login',
+          title: 'Login dari perangkat baru terdeteksi',
+          message: `Akun Anda baru saja masuk dari perangkat ${device} (IP ${ip}).`,
+          ipAddress: ip,
+          userAgent: device,
+        });
+      }
+    }
   } catch (e) {
     console.error('recordLogin error', e.message);
   }
@@ -818,11 +851,13 @@ router.post('/reset-password', async (req, res) => {
 
   const [users] = await db.query('SELECT id, name FROM users WHERE LOWER(email)=?', [email]);
   if (users[0]) {
-    await notify(users[0].id, 'Kata sandi diperbarui', 'Kata sandi akun Anda berhasil diatur ulang melalui fitur lupa sandi', '/profil');
-    sendMail({
-      to: email,
-      subject: 'Kata Sandi SIMKOS Diperbarui',
-      text: `Halo ${users[0].name},\n\nKata sandi akun SIMKOS Anda baru saja diperbarui. Jika bukan Anda, segera hubungi administrator.`,
+    await sendSecurityNotice({
+      userId: users[0].id,
+      eventType: 'password_changed',
+      title: 'Kata sandi akun diatur ulang',
+      message: 'Kata sandi akun SIMKOS Anda baru saja diatur ulang melalui fitur lupa sandi.',
+      ipAddress: getClientIp(req),
+      userAgent: getClientDevice(req),
     });
   }
 
@@ -924,6 +959,16 @@ router.put('/profile', auth, upload.single('photo'), async (req, res) => {
     }
     if (req.file) { fields.push('photo=?'); vals.push(req.file.filename); removeFile(u.photo); }
     if (fields.length) await db.query(`UPDATE users SET ${fields.join(',')} WHERE id=?`, [...vals, u.id]);
+    if (new_password) {
+      await sendSecurityNotice({
+        userId: u.id,
+        eventType: 'password_changed',
+        title: 'Kata sandi akun diperbarui',
+        message: 'Kata sandi akun SIMKOS Anda baru saja diubah melalui halaman Profil.',
+        ipAddress: getClientIp(req),
+        userAgent: getClientDevice(req),
+      });
+    }
     const [out] = await db.query('SELECT id,name,email,phone,role,status,photo,two_factor_enabled,has_password FROM users WHERE id=?', [u.id]);
     const rbac = await getUserRbac(u.id);
     res.json({ message: 'Profil berhasil diperbarui', user: { ...out[0], ...rbac } });

@@ -6,6 +6,7 @@ const router = require('express').Router();
 const db = require('../config/db');
 const { auth } = require('../middleware/auth');
 const { notify, sendMail } = require('../utils/notify');
+const { logActivityEvent } = require('../utils/securityAudit');
 
 router.use(auth);
 
@@ -168,6 +169,16 @@ router.get('/transactions/export', async (req, res) => {
         .join(',')
     ),
   ];
+
+  await logActivityEvent({
+    userId: req.user.id,
+    action: 'export_transactions_csv',
+    targetTable: 'rental_invoices',
+    pagePath: '/laporan',
+    httpMethod: 'GET',
+    ipAddress: req.ip,
+    meta: { row_count: rows.length },
+  });
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="laporan-transaksi-simkos.csv"');

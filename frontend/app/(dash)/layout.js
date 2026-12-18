@@ -9,13 +9,14 @@ import { api } from '@/lib/api';
 import {
   LayoutDashboard, UserCheck, User, Building2, BedDouble,
   ClipboardList, CreditCard, Wrench, MessageSquare, Share2,
-  Search, Bell, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen, Shield, Database, FileSpreadsheet, BarChart3
+  Search, Bell, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen, Shield, ShieldCheck, Database, FileSpreadsheet, BarChart3
 } from 'lucide-react';
 
 const MENU_ICONS = {
   dashboard: LayoutDashboard,
   tenan: UserCheck,
   akses: Shield,
+  audit: ShieldCheck,
   datainduk: Database,
   tagihan: FileSpreadsheet,
   laporan: BarChart3,
@@ -45,6 +46,7 @@ function buildMenu(user) {
     ...(isCustomerOnly ? [{ href: '/', label: 'Cari Hunian', icon: 'katalog', perm: null }] : []),
     { href: '/admin/tenan', label: 'Konfirmasi Tenan', icon: 'tenan', perm: 'tenants.manage' },
     { href: '/admin/akses', label: 'Peran & Hak Akses', icon: 'akses', perm: 'roles.manage' },
+    { href: '/admin/audit', label: 'Audit & Kepatuhan', icon: 'audit', perm: 'tenants.manage' },
     { href: '/admin/data-induk', label: 'Data Induk', icon: 'datainduk', perm: 'tenants.manage' },
     { href: '/tagihan', label: 'Tagihan Sewa', icon: 'tagihan', perm: 'dashboard.view' },
     { href: '/laporan', label: 'Laporan & Analitik', icon: 'laporan', perm: 'dashboard.view' },

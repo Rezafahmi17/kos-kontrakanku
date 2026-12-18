@@ -2,6 +2,7 @@ const router = require('express').Router();
 const db = require('../config/db');
 const { auth, requirePermission } = require('../middleware/auth');
 const { notify, logActivity, sendMail } = require('../utils/notify');
+const { sendSecurityNotice } = require('../utils/securityAudit');
 const { getRoleInheritedPermissions, wouldCreateRoleCycle } = require('../utils/rbac');
 
 router.use(auth);
@@ -284,6 +285,13 @@ router.put('/rbac/users/:id/roles', requirePermission('roles.manage'), async (re
     }
     await client.query('COMMIT');
     await logActivity(req.user.id, 'update_user_roles', 'user_roles', targetUserId);
+    await sendSecurityNotice({
+      userId: targetUserId,
+      eventType: 'permission_changed',
+      title: 'Hak akses akun diperbarui',
+      message: 'Daftar peran dan izin akun SIMKOS Anda baru saja diperbarui oleh pengelola.',
+      ipAddress: req.ip,
+    });
     res.json({ message: 'Peran pengguna berhasil diperbarui dan langsung berlaku' });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});

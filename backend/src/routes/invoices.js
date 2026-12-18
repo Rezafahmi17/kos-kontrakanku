@@ -693,6 +693,11 @@ router.post('/:id/approve', async (req, res) => {
       'INSERT INTO invoice_approvals (invoice_id, level_no, approver_id, decision, note) VALUES ($1,$2,$3,$4,$5)',
       [inv.id, nextLevel, req.user.id, decision, note]
     );
+    await client.query(
+      `INSERT INTO decision_logs (org_id, doc_type, doc_id, decision, actor_id, reason)
+       VALUES ($1, 'rental_invoices', $2, $3, $4, $5)`,
+      [inv.org_id, String(inv.id), decision, req.user.id, note || `Keputusan tingkat ${nextLevel}`]
+    );
 
     let finalStatus = inv.status;
     let newCurrent = Number(inv.current_approvals || 0);
@@ -794,6 +799,11 @@ router.post('/:id/cancel', async (req, res) => {
     await client.query(
       "INSERT INTO invoice_status_logs (invoice_id, from_status, to_status, actor_id, note) VALUES ($1,$2,'cancelled',$3,$4)",
       [inv.id, inv.status, req.user.id, note]
+    );
+    await client.query(
+      `INSERT INTO decision_logs (org_id, doc_type, doc_id, decision, actor_id, reason)
+       VALUES ($1, 'rental_invoices', $2, 'cancelled', $3, $4)`,
+      [inv.org_id, String(inv.id), req.user.id, note]
     );
     await client.query('COMMIT');
     res.json({

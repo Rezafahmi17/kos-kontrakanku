@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const db = require('./config/db');
 const { localDir } = require('./middleware/upload');
+const { logStructuredError } = require('./utils/securityAudit');
 
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
@@ -50,6 +51,7 @@ app.use('/api/admin', require('./routes/admin'));
 app.use('/api/master', require('./routes/masterData'));
 app.use('/api/invoices', require('./routes/invoices'));
 app.use('/api/reports', require('./routes/reports'));
+app.use('/api/audit', require('./routes/audit'));
 app.use('/api', require('./routes/properties'));
 app.use('/api', require('./routes/bookings'));
 app.use('/api', require('./routes/misc'));
@@ -57,18 +59,37 @@ app.use('/api', require('./routes/misc'));
 app.use((req, res) => res.status(404).json({ message: 'Endpoint tidak ditemukan' }));
 
 // eslint-disable-next-line no-unused-vars
-app.use((err, req, res, next) => {
+app.use(async (err, req, res, next) => {
+  const isPgError = typeof err.code === 'string' && /^[0-9A-Z]{5}$/.test(err.code);
+  const statusCode = err.code === 'ECONNREFUSED' ? 503 : err.status || (isPgError ? 500 : 400);
+  const location = err.location || `${req.method} ${req.originalUrl || req.path}`;
+  const errorId = await logStructuredError({
+    severity: err.severity || (statusCode >= 500 ? 'error' : 'warning'),
+    message: err.message || 'Terjadi kesalahan server',
+    location,
+    routePath: req.originalUrl || req.path,
+    httpMethod: req.method,
+    userId: req.user?.id || null,
+    errorCode: err.code || String(statusCode),
+    stackTrace: err.stack || null,
+  });
+
   if (err.code === 'ECONNREFUSED') {
     console.error(`[DB ERROR] Tidak dapat terhubung ke PostgreSQL (${err.address}:${err.port}). Periksa DATABASE_URL.`);
     return res.status(503).json({
-      message: 'Database PostgreSQL tidak dapat dihubungi. Periksa konfigurasi DATABASE_URL (Neon).',
+      message: 'Layanan basis data sedang mengalami gangguan sementara. Silakan coba lagi beberapa saat.',
+      error_id: errorId,
     });
   }
   console.error(err);
-  const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Ukuran file maksimal 4 MB' : err.message || 'Terjadi kesalahan server';
-  const isPgError = typeof err.code === 'string' && /^[0-9A-Z]{5}$/.test(err.code);
-  const statusCode = err.status || (isPgError ? 500 : 400);
-  res.status(statusCode).json({ message: msg });
+  if (statusCode >= 500 || isPgError || err.isSimulatedTechnicalError) {
+    return res.status(statusCode).json({
+      message: 'Terjadi kendala pada sistem. Kejadian ini telah dicatat otomatis agar segera ditangani.',
+      error_id: errorId,
+    });
+  }
+  const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Ukuran file maksimal 4 MB' : err.message || 'Permintaan tidak dapat diproses';
+  res.status(statusCode).json({ message: msg, error_id: errorId });
 });
 
 module.exports = app;
