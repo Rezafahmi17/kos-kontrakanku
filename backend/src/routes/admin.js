@@ -2,6 +2,7 @@ const router = require('express').Router();
 const db = require('../config/db');
 const { auth, requirePermission } = require('../middleware/auth');
 const { notify, logActivity, sendMail } = require('../utils/notify');
+const { getRoleInheritedPermissions, wouldCreateRoleCycle } = require('../utils/rbac');
 
 router.use(auth);
 
@@ -99,10 +100,11 @@ router.get('/activity-logs', requirePermission('tenants.manage'), async (req, re
   res.json(rows);
 });
 
-// --- FITUR 13 & 14: Manajemen Peran, Izin, dan Penetapan Peran Pengguna (RBAC Dinamis) ---
+// --- FITUR 13, 14, 17, 20: Manajemen Peran Bertingkat, Izin, Matriks & Penetapan Peran ---
 router.get('/rbac/roles', requirePermission('roles.manage'), async (req, res) => {
-  const [roles] = await db.query('SELECT * FROM roles ORDER BY id ASC');
-  const [mappings] = await db.query(
+  const [roles] = await db.queryAsRole('super_admin', 'SELECT * FROM roles ORDER BY id ASC');
+  const [mappings] = await db.queryAsRole(
+    'super_admin',
     `SELECT rp.role_id, p.id permission_id, p.code, p.name
      FROM role_permissions rp
      JOIN permissions p ON p.id = rp.permission_id
@@ -113,7 +115,12 @@ router.get('/rbac/roles', requirePermission('roles.manage'), async (req, res) =>
     if (!byRole[m.role_id]) byRole[m.role_id] = [];
     byRole[m.role_id].push({ id: m.permission_id, code: m.code, name: m.name });
   }
-  res.json(roles.map((r) => ({ ...r, permissions: byRole[r.id] || [] })));
+  const out = [];
+  for (const r of roles) {
+    const effective = await getRoleInheritedPermissions(r.id);
+    out.push({ ...r, permissions: byRole[r.id] || [], effective_permissions: effective });
+  }
+  res.json(out);
 });
 
 router.post('/rbac/roles', requirePermission('roles.manage'), async (req, res) => {
@@ -121,14 +128,43 @@ router.post('/rbac/roles', requirePermission('roles.manage'), async (req, res) =
     const code = String(req.body.code || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
     const name = String(req.body.name || '').trim();
     const description = req.body.description ? String(req.body.description).trim() : null;
+    const parentRoleId = req.body.parent_role_id ? Number(req.body.parent_role_id) : null;
     if (!code || !name) return res.status(400).json({ message: 'Kode dan nama peran wajib diisi' });
-    const [ins] = await db.query('INSERT INTO roles (code, name, description) VALUES (?, ?, ?)', [code, name, description]);
+    const [ins] = await db.queryAsRole(
+      'super_admin',
+      'INSERT INTO roles (code, name, description, parent_role_id) VALUES (?, ?, ?, ?)',
+      [code, name, description, parentRoleId]
+    );
     await logActivity(req.user.id, `create_role_${code}`, 'roles', ins.insertId);
-    res.status(201).json({ id: ins.insertId, code, name, description, permissions: [] });
+    res.status(201).json({ id: ins.insertId, code, name, description, parent_role_id: parentRoleId, permissions: [], effective_permissions: [] });
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ message: 'Kode peran sudah ada' });
     res.status(500).json({ message: e.message });
   }
+});
+
+router.put('/rbac/roles/:id/parent', requirePermission('roles.manage'), async (req, res) => {
+  const roleId = Number(req.params.id);
+  const parentRoleId = req.body.parent_role_id ? Number(req.body.parent_role_id) : null;
+  if (await wouldCreateRoleCycle(roleId, parentRoleId)) {
+    return res.status(400).json({ message: 'Hierarki peran tidak boleh membentuk siklus' });
+  }
+  await db.queryAsRole('super_admin', 'UPDATE roles SET parent_role_id=? WHERE id=?', [parentRoleId, roleId]);
+  await logActivity(req.user.id, 'update_role_parent', 'roles', roleId);
+  res.json({ message: 'Hierarki peran induk berhasil diperbarui' });
+});
+
+router.get('/rbac/matrix', requirePermission('roles.manage'), async (req, res) => {
+  const [roles] = await db.queryAsRole('super_admin', 'SELECT id, code, name, parent_role_id FROM roles ORDER BY id ASC');
+  const [permissions] = await db.queryAsRole('super_admin', 'SELECT id, code, name FROM permissions ORDER BY id ASC');
+  const matrix = [];
+  for (const r of roles) {
+    const eff = await getRoleInheritedPermissions(r.id);
+    const map = {};
+    for (const e of eff) map[e.code] = e.inherited ? 'inherited' : 'direct';
+    matrix.push({ role: r, cells: map });
+  }
+  res.json({ roles, permissions, matrix });
 });
 
 router.get('/rbac/permissions', requirePermission('roles.manage'), async (req, res) => {
@@ -181,16 +217,25 @@ router.put('/rbac/roles/:id/permissions', requirePermission('roles.manage'), asy
 });
 
 router.get('/rbac/users', requirePermission('roles.manage'), async (req, res) => {
-  const [users] = await db.query('SELECT id, name, email, role, status FROM users ORDER BY id ASC');
-  const [ur] = await db.query(
+  const [users] = await db.queryAsRole('super_admin', 'SELECT id, name, email, role, status, manager_id, unit_name FROM users ORDER BY id ASC');
+  const [ur] = await db.queryAsRole(
+    'super_admin',
     `SELECT ur.user_id, r.id role_id, r.code, r.name
      FROM user_roles ur JOIN roles r ON r.id = ur.role_id
      ORDER BY r.id ASC`
   );
-  const [up] = await db.query(
-    `SELECT DISTINCT ur.user_id, p.code
-     FROM user_roles ur
-     JOIN role_permissions rp ON rp.role_id = ur.role_id
+  const [up] = await db.queryAsRole(
+    'super_admin',
+    `WITH RECURSIVE rt AS (
+       SELECT ur.user_id, r.id AS role_id
+       FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+       UNION
+       SELECT rt.user_id, child.id AS role_id
+       FROM roles child JOIN rt ON child.parent_role_id = rt.role_id
+     )
+     SELECT DISTINCT rt.user_id, p.code
+     FROM rt
+     JOIN role_permissions rp ON rp.role_id = rt.role_id
      JOIN permissions p ON p.id = rp.permission_id
      ORDER BY p.code ASC`
   );
@@ -205,6 +250,18 @@ router.get('/rbac/users', requirePermission('roles.manage'), async (req, res) =>
     permMap[x.user_id].push(x.code);
   }
   res.json(users.map((u) => ({ ...u, roles: roleMap[u.id] || [], permissions: permMap[u.id] || [] })));
+});
+
+router.put('/rbac/users/:id/manager', requirePermission('roles.manage'), async (req, res) => {
+  const targetId = Number(req.params.id);
+  const managerId = req.body.manager_id ? Number(req.body.manager_id) : null;
+  const unitName = req.body.unit_name ? String(req.body.unit_name).trim().slice(0, 80) : null;
+  if (managerId && managerId === targetId) {
+    return res.status(400).json({ message: 'Pengguna tidak boleh menjadi atasan dirinya sendiri' });
+  }
+  await db.queryAsRole('super_admin', 'UPDATE users SET manager_id=?, unit_name=? WHERE id=?', [managerId, unitName, targetId]);
+  await logActivity(req.user.id, 'update_user_manager', 'users', targetId);
+  res.json({ message: 'Atasan/unit kerja pengguna diperbarui' });
 });
 
 router.put('/rbac/users/:id/roles', requirePermission('roles.manage'), async (req, res) => {

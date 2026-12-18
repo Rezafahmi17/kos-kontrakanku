@@ -34,15 +34,40 @@ router.post('/bookings', role('customer'), async (req, res) => {
 
 router.get('/bookings', async (req, res) => {
   if (req.user.role === 'customer') {
-    const [rows] = await db.query(`${BOOKING_SQL} WHERE b.customer_id=? ORDER BY b.id DESC`, [req.user.id]);
+    const [rows] = await db.queryAsRole(
+      'customer',
+      'SELECT * FROM v_owned_bookings WHERE owner_customer_id=? ORDER BY id DESC',
+      [req.user.id]
+    );
     return res.json(rows);
   }
   if (req.user.role === 'tenant') {
-    const [rows] = await db.query(`${BOOKING_SQL} WHERE p.tenant_id=? ORDER BY b.id DESC`, [req.user.id]);
+    const [rows] = await db.queryAsRole(
+      'tenant',
+      'SELECT * FROM v_owned_bookings WHERE owner_tenant_id=? OR tenant_manager_id=? ORDER BY id DESC',
+      [req.user.id, req.user.id]
+    );
     return res.json(rows);
   }
-  const [rows] = await db.query(`${BOOKING_SQL} ORDER BY b.id DESC`);
+  const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_owned_bookings ORDER BY id DESC');
   res.json(rows);
+});
+
+// Fitur 18: Daftar properti terbatas menurut kepemilikan (tenan sendiri) atau tim bawahan (atasan/manager_id)
+router.get('/team/properties', async (req, res) => {
+  if (req.user.role === 'super_admin') {
+    const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_team_properties ORDER BY id DESC');
+    return res.json(rows);
+  }
+  if (req.user.role === 'tenant') {
+    const [rows] = await db.queryAsRole(
+      'tenant',
+      'SELECT * FROM v_team_properties WHERE tenant_id=? OR manager_id=? ORDER BY id DESC',
+      [req.user.id, req.user.id]
+    );
+    return res.json(rows);
+  }
+  return res.status(403).json({ message: 'Hanya pengelola atau atasan unit yang dapat melihat properti tim' });
 });
 
 // Konfirmasi (tenan) atau pembatalan (customer)
@@ -108,10 +133,23 @@ router.post('/bookings/:id/payments', role('customer'), upload.single('proof'), 
 });
 
 router.get('/payments', async (req, res) => {
-  let where = '', params = [];
-  if (req.user.role === 'customer') { where = 'WHERE b.customer_id=?'; params = [req.user.id]; }
-  if (req.user.role === 'tenant') { where = 'WHERE p.tenant_id=?'; params = [req.user.id]; }
-  const [rows] = await db.query(`${PAY_SQL} ${where} ORDER BY pay.id DESC`, params);
+  if (req.user.role === 'customer') {
+    const [rows] = await db.queryAsRole(
+      'customer',
+      'SELECT * FROM v_owned_payments WHERE owner_customer_id=? ORDER BY id DESC',
+      [req.user.id]
+    );
+    return res.json(rows);
+  }
+  if (req.user.role === 'tenant') {
+    const [rows] = await db.queryAsRole(
+      'tenant',
+      'SELECT * FROM v_owned_payments WHERE owner_tenant_id=? OR tenant_manager_id=? ORDER BY id DESC',
+      [req.user.id, req.user.id]
+    );
+    return res.json(rows);
+  }
+  const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_owned_payments ORDER BY id DESC');
   res.json(rows);
 });
 

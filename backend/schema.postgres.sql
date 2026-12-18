@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
   agreement_pdf VARCHAR(255) NULL,
   two_factor_enabled SMALLINT NOT NULL DEFAULT 1,
   has_password SMALLINT NOT NULL DEFAULT 1,
+  manager_id INT NULL REFERENCES users(id) ON DELETE SET NULL,
+  unit_name VARCHAR(80) NULL,
   failed_attempts INT NOT NULL DEFAULT 0,
   locked_until TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -127,6 +129,7 @@ CREATE TABLE IF NOT EXISTS roles (
   code VARCHAR(50) NOT NULL UNIQUE,
   name VARCHAR(100) NOT NULL,
   description VARCHAR(255) NULL,
+  parent_role_id INT NULL REFERENCES roles(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -288,3 +291,64 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_activity_logs_user ON activity_logs (user_id, created_at DESC);
+
+-- Fitur 18: View terbatas untuk pembatasan data menurut kepemilikan & atasan/unit kerja
+CREATE OR REPLACE VIEW v_owned_bookings AS
+SELECT
+  b.*,
+  r.name AS room_name,
+  p.name AS property_name,
+  p.type AS property_type,
+  p.tenant_id,
+  p.whatsapp,
+  b.customer_id AS owner_customer_id,
+  p.tenant_id AS owner_tenant_id,
+  t.manager_id AS tenant_manager_id,
+  t.unit_name AS tenant_unit,
+  c.name AS customer_name,
+  c.email AS customer_email,
+  c.phone AS customer_phone,
+  (SELECT COALESCE(SUM(amount),0) FROM payments WHERE booking_id = b.id AND status = 'paid') AS paid_total,
+  (SELECT COUNT(*) FROM payments WHERE booking_id = b.id AND status = 'pending') AS pending_payments
+FROM bookings b
+JOIN rooms r ON r.id = b.room_id
+JOIN properties p ON p.id = b.property_id
+JOIN users c ON c.id = b.customer_id
+JOIN users t ON t.id = p.tenant_id;
+
+CREATE OR REPLACE VIEW v_owned_payments AS
+SELECT
+  pay.*,
+  b.code,
+  b.total AS booking_total,
+  b.customer_id,
+  r.name AS room_name,
+  p.name AS property_name,
+  p.tenant_id,
+  b.customer_id AS owner_customer_id,
+  p.tenant_id AS owner_tenant_id,
+  t.manager_id AS tenant_manager_id,
+  t.unit_name AS tenant_unit,
+  c.name AS customer_name
+FROM payments pay
+JOIN bookings b ON b.id = pay.booking_id
+JOIN rooms r ON r.id = b.room_id
+JOIN properties p ON p.id = b.property_id
+JOIN users c ON c.id = b.customer_id
+JOIN users t ON t.id = p.tenant_id;
+
+CREATE OR REPLACE VIEW v_team_properties AS
+SELECT
+  p.id,
+  p.tenant_id,
+  p.name,
+  p.type,
+  p.address,
+  p.city,
+  p.created_at,
+  t.name AS tenant_name,
+  t.manager_id,
+  t.unit_name,
+  (SELECT COUNT(*) FROM rooms rm WHERE rm.property_id = p.id) AS total_rooms
+FROM properties p
+JOIN users t ON t.id = p.tenant_id;

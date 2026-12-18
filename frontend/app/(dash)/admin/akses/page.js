@@ -10,23 +10,26 @@ export default function AdminAksesPage() {
   const [roles, setRoles] = useState([]);
   const [perms, setPerms] = useState([]);
   const [users, setUsers] = useState([]);
+  const [matrixData, setMatrixData] = useState({ roles: [], permissions: [], matrix: [] });
   const [busy, setBusy] = useState(false);
 
-  const [newRole, setNewRole] = useState({ code: '', name: '', description: '' });
+  const [newRole, setNewRole] = useState({ code: '', name: '', description: '', parent_role_id: '' });
   const [newPerm, setNewPerm] = useState({ code: '', name: '', description: '' });
   const [rolePermDraft, setRolePermDraft] = useState({});
   const [userRoleDraft, setUserRoleDraft] = useState({});
 
   const loadAll = async () => {
     try {
-      const [r, p, u] = await Promise.all([
+      const [r, p, u, m] = await Promise.all([
         api('/admin/rbac/roles'),
         api('/admin/rbac/permissions'),
         api('/admin/rbac/users'),
+        api('/admin/rbac/matrix'),
       ]);
       setRoles(r);
       setPerms(p);
       setUsers(u);
+      setMatrixData(m);
       const rDraft = {};
       r.forEach((x) => { rDraft[x.id] = (x.permissions || []).map((ip) => ip.id); });
       setRolePermDraft(rDraft);
@@ -46,9 +49,28 @@ export default function AdminAksesPage() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api('/admin/rbac/roles', { method: 'POST', body: newRole });
+      await api('/admin/rbac/roles', {
+        method: 'POST',
+        body: { ...newRole, parent_role_id: newRole.parent_role_id ? Number(newRole.parent_role_id) : null },
+      });
       toast('Peran baru ditambahkan');
-      setNewRole({ code: '', name: '', description: '' });
+      setNewRole({ code: '', name: '', description: '', parent_role_id: '' });
+      await loadAll();
+    } catch (e2) {
+      toast(e2.message, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateParentRole = async (roleId, parentRoleId) => {
+    setBusy(true);
+    try {
+      const d = await api(`/admin/rbac/roles/${roleId}/parent`, {
+        method: 'PUT',
+        body: { parent_role_id: parentRoleId ? Number(parentRoleId) : null },
+      });
+      toast(d.message);
       await loadAll();
     } catch (e2) {
       toast(e2.message, 'bad');
@@ -131,15 +153,18 @@ export default function AdminAksesPage() {
         <p className="muted small">Kelola peran, daftar izin, dan penetapan multi-peran pengguna langsung dari basis data</p>
       </div>
 
-      <div className="tabs mb" style={{ maxWidth: 560 }}>
+      <div className="tabs mb" style={{ maxWidth: 720 }}>
         <button type="button" className={tab === 'roles' ? 'on' : ''} onClick={() => setTab('roles')}>
-          Peran &amp; Matriks Izin
+          Peran &amp; Hierarki
         </button>
         <button type="button" className={tab === 'perms' ? 'on' : ''} onClick={() => setTab('perms')}>
           Daftar Izin ({perms.length})
         </button>
         <button type="button" className={tab === 'users' ? 'on' : ''} onClick={() => setTab('users')}>
-          Penetapan Peran Pengguna
+          Penetapan Peran
+        </button>
+        <button type="button" className={tab === 'matrix' ? 'on' : ''} onClick={() => setTab('matrix')}>
+          Matriks Hak Akses
         </button>
       </div>
 
@@ -172,11 +197,31 @@ export default function AdminAksesPage() {
                 <div>
                   <h3>{r.name} <code className="xs">{r.code}</code></h3>
                   {r.description && <p className="muted xs">{r.description}</p>}
+                  {(r.effective_permissions || []).some((ep) => ep.inherited) && (
+                    <p className="xs muted mt-sm">
+                      Izin warisan dari peran anak:{' '}
+                      <b>{(r.effective_permissions || []).filter((ep) => ep.inherited).map((ep) => ep.code).join(', ')}</b>
+                    </p>
+                  )}
                 </div>
-                <button type="button" className="btn primary sm" disabled={busy} onClick={() => saveRolePerms(r.id)}>
-                  <Save size={14} />
-                  <span>Simpan Izin</span>
-                </button>
+                <div className="row gap-s wrap">
+                  <select
+                    aria-label="Peran Induk"
+                    value={r.parent_role_id || ''}
+                    disabled={busy}
+                    onChange={(e) => updateParentRole(r.id, e.target.value)}
+                    style={{ width: 'auto', minWidth: 165 }}
+                  >
+                    <option value="">Tanpa Peran Induk</option>
+                    {roles.filter((x) => x.id !== r.id).map((x) => (
+                      <option key={x.id} value={x.id}>Anak dari: {x.name}</option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn primary sm" disabled={busy} onClick={() => saveRolePerms(r.id)}>
+                    <Save size={14} />
+                    <span>Simpan Izin</span>
+                  </button>
+                </div>
               </div>
               <div className="grid3" style={{ gap: 8 }}>
                 {perms.map((p) => (
@@ -289,6 +334,50 @@ export default function AdminAksesPage() {
                         <span>Simpan</span>
                       </button>
                     </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {tab === 'matrix' && (
+        <div className="card">
+          <div className="mb">
+            <h3>Matriks Hak Akses (Peran &times; Izin)</h3>
+            <p className="muted xs">Menampilkan izin langsung, warisan dari peran anak, dan ditolak</p>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Izin</th>
+                  {(matrixData.matrix || []).map((col) => (
+                    <th key={col.role.id}>{col.role.name}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {(matrixData.permissions || []).map((p) => (
+                  <tr key={p.id}>
+                    <td className="small">
+                      <b>{p.name}</b>
+                      <div className="xs muted"><code>{p.code}</code></div>
+                    </td>
+                    {(matrixData.matrix || []).map((col) => {
+                      const st = col.cells?.[p.code];
+                      return (
+                        <td key={col.role.id} className="small">
+                          {st === 'direct' ? (
+                            <span className="badge ok">Izinkan</span>
+                          ) : st === 'inherited' ? (
+                            <span className="badge warn">Warisan</span>
+                          ) : (
+                            <span className="muted">Ditolak</span>
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>

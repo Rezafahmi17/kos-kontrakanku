@@ -113,19 +113,29 @@ async function assignRoleByCode(userId, roleCode, client = null) {
 
 async function getUserRbac(userId) {
   const rolesRes = await db.rawQuery(
-    `SELECT r.id, r.code, r.name
+    `SELECT r.id, r.code, r.name, r.parent_role_id
      FROM user_roles ur
      JOIN roles r ON r.id = ur.role_id
      WHERE ur.user_id = $1
      ORDER BY r.id ASC`,
     [userId]
   );
+  // Fitur 17: CTE rekursif menelusuri peran anak di bawah peran induk agar izin terwarisi tanpa duplikasi
   const permsRes = await db.rawQuery(
-    `SELECT DISTINCT p.code
-     FROM user_roles ur
-     JOIN role_permissions rp ON rp.role_id = ur.role_id
+    `WITH RECURSIVE role_tree AS (
+       SELECT r.id, r.code, r.parent_role_id
+       FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       WHERE ur.user_id = $1
+       UNION
+       SELECT child.id, child.code, child.parent_role_id
+       FROM roles child
+       JOIN role_tree rt ON child.parent_role_id = rt.id
+     )
+     SELECT DISTINCT p.code
+     FROM role_tree rt
+     JOIN role_permissions rp ON rp.role_id = rt.id
      JOIN permissions p ON p.id = rp.permission_id
-     WHERE ur.user_id = $1
      ORDER BY p.code ASC`,
     [userId]
   );
@@ -136,10 +146,50 @@ async function getUserRbac(userId) {
   };
 }
 
+async function getRoleInheritedPermissions(roleId) {
+  const res = await db.rawQuery(
+    `WITH RECURSIVE role_tree AS (
+       SELECT id, parent_role_id, 0 AS depth
+       FROM roles
+       WHERE id = $1
+       UNION
+       SELECT child.id, child.parent_role_id, rt.depth + 1
+       FROM roles child
+       JOIN role_tree rt ON child.parent_role_id = rt.id
+       WHERE rt.depth < 16
+     )
+     SELECT DISTINCT p.id, p.code, p.name, (MIN(rt.depth) > 0) AS inherited
+     FROM role_tree rt
+     JOIN role_permissions rp ON rp.role_id = rt.id
+     JOIN permissions p ON p.id = rp.permission_id
+     GROUP BY p.id, p.code, p.name
+     ORDER BY p.id ASC`,
+    [roleId]
+  );
+  return res.rows;
+}
+
+async function wouldCreateRoleCycle(roleId, candidateParentId) {
+  if (!candidateParentId) return false;
+  if (Number(roleId) === Number(candidateParentId)) return true;
+  const res = await db.rawQuery(
+    `WITH RECURSIVE descendants AS (
+       SELECT id FROM roles WHERE parent_role_id = $1
+       UNION
+       SELECT r.id FROM roles r JOIN descendants d ON r.parent_role_id = d.id
+     )
+     SELECT 1 FROM descendants WHERE id = $2 LIMIT 1`,
+    [roleId, candidateParentId]
+  );
+  return res.rows.length > 0;
+}
+
 module.exports = {
   PAGE_PERMISSIONS,
   getRequiredPermissionForPath,
   seedRbac,
   assignRoleByCode,
   getUserRbac,
+  getRoleInheritedPermissions,
+  wouldCreateRoleCycle,
 };

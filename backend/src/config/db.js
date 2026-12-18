@@ -81,4 +81,42 @@ async function rawQuery(sql, params = []) {
   return pool.query(sql, params);
 }
 
-module.exports = { query, rawQuery, pool };
+// Fitur 19: Jalankan query memakai peran basis data berhak minimum sesuai peran aplikasi (SET LOCAL ROLE)
+const DB_ROLE_MAP = {
+  public: 'simkos_public_role',
+  customer: 'simkos_customer_role',
+  tenant: 'simkos_tenant_role',
+  super_admin: 'simkos_admin_role',
+};
+
+async function queryAsRole(appRole, sql, params = []) {
+  const pgRole = DB_ROLE_MAP[appRole] || DB_ROLE_MAP.public;
+  let pgSql = convertPlaceholders(sql);
+  const trimmed = pgSql.trim();
+  const isInsert = /^INSERT\s+INTO\s+/i.test(trimmed);
+  const hasReturning = /\bRETURNING\b/i.test(trimmed);
+  const isUploadedFiles = /^INSERT\s+INTO\s+uploaded_files\b/i.test(trimmed);
+
+  if (isInsert && !hasReturning && !isUploadedFiles) {
+    pgSql = `${trimmed.replace(/;+$/, '')} RETURNING id`;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SET LOCAL ROLE ${pgRole}`);
+    const res = await client.query(pgSql, params);
+    await client.query('COMMIT');
+    if (isInsert && !isUploadedFiles) {
+      return [{ insertId: res.rows[0]?.id ?? null, affectedRows: res.rowCount, rows: res.rows }, res];
+    }
+    return [res.rows, res];
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { query, rawQuery, queryAsRole, DB_ROLE_MAP, pool };
