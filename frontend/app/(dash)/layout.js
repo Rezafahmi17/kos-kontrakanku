@@ -9,12 +9,13 @@ import { api } from '@/lib/api';
 import {
   LayoutDashboard, UserCheck, User, Building2, BedDouble,
   ClipboardList, CreditCard, Wrench, MessageSquare, Share2,
-  Search, Bell, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen
+  Search, Bell, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen, Shield
 } from 'lucide-react';
 
 const MENU_ICONS = {
   dashboard: LayoutDashboard,
   tenan: UserCheck,
+  akses: Shield,
   profil: User,
   properti: Building2,
   monitoring: BedDouble,
@@ -26,47 +27,41 @@ const MENU_ICONS = {
   katalog: Search,
 };
 
-const MENUS = {
-  super_admin: [
-    { href: '/dashboard', label: 'Dashboard', icon: 'dashboard' },
-    { href: '/admin/tenan', label: 'Konfirmasi Tenan', icon: 'tenan' },
-    { href: '/profil', label: 'Profil Saya', icon: 'profil' },
-  ],
-  tenant: [
-    { href: '/dashboard', label: 'Dashboard', icon: 'dashboard' },
-    { href: '/properti-saya', label: 'Properti Saya', icon: 'properti' },
-    { href: '/monitoring', label: 'Pantau Kamar', icon: 'monitoring' },
-    { href: '/pesanan', label: 'Konfirmasi Pesanan', icon: 'pesanan', key: 'pesanan' },
-    { href: '/transaksi', label: 'Data Transaksi', icon: 'transaksi' },
-    { href: '/pengaduan', label: 'Pengaduan Fasilitas', icon: 'pengaduan', key: 'pengaduan' },
-    { href: '/chat', label: 'Chat Penyewa', icon: 'chat', key: 'chat' },
-    { href: '/profil', label: 'Profil Saya', icon: 'profil' },
-  ],
-  customer: [
-    { href: '/dashboard', label: 'Dashboard', icon: 'dashboard' },
-    { href: '/', label: 'Cari Hunian', icon: 'katalog' },
-    { href: '/pesanan', label: 'Pesanan Saya', icon: 'pesanan' },
-    { href: '/transaksi', label: 'Riwayat Bayar', icon: 'transaksi' },
-    { href: '/pengaduan', label: 'Lapor Kerusakan', icon: 'pengaduan' },
-    { href: '/chat', label: 'Chat Pengelola', icon: 'chat', key: 'chat' },
-    { href: '/profil', label: 'Profil Saya', icon: 'profil' },
-  ],
-};
-
 const ROLE_LABEL = {
   super_admin: 'Super Admin',
   tenant: 'Admin Tenan',
-  customer: 'Customer'
+  customer: 'Customer',
 };
 
+function buildMenu(user) {
+  const perms = new Set(Array.isArray(user?.permissions) ? user.permissions : []);
+  const isTenant = perms.has('properties.manage') || perms.has('bookings.approve');
+  const isCustomerOnly = user?.role === 'customer' && !perms.has('tenants.manage') && !isTenant;
+  const items = [
+    { href: '/dashboard', label: 'Dashboard', icon: 'dashboard', perm: 'dashboard.view' },
+    ...(isCustomerOnly ? [{ href: '/', label: 'Cari Hunian', icon: 'katalog', perm: null }] : []),
+    { href: '/admin/tenan', label: 'Konfirmasi Tenan', icon: 'tenan', perm: 'tenants.manage' },
+    { href: '/admin/akses', label: 'Peran & Hak Akses', icon: 'akses', perm: 'roles.manage' },
+    { href: '/properti-saya', label: 'Properti Saya', icon: 'properti', perm: 'properties.manage' },
+    { href: '/monitoring', label: 'Pantau Kamar', icon: 'monitoring', perm: 'monitoring.view' },
+    { href: '/pesanan', label: isTenant ? 'Konfirmasi Pesanan' : 'Pesanan Saya', icon: 'pesanan', key: isTenant ? 'pesanan' : undefined, perm: 'bookings.view' },
+    { href: '/transaksi', label: isTenant ? 'Data Transaksi' : 'Riwayat Bayar', icon: 'transaksi', perm: 'transactions.view' },
+    { href: '/pengaduan', label: isTenant ? 'Pengaduan Fasilitas' : 'Lapor Kerusakan', icon: 'pengaduan', key: isTenant ? 'pengaduan' : undefined, perm: 'complaints.view' },
+    { href: '/chat', label: isTenant ? 'Chat Penyewa' : 'Chat Pengelola', icon: 'chat', key: 'chat', perm: 'chat.use' },
+    { href: '/profil', label: 'Profil Saya', icon: 'profil', perm: 'profile.manage' },
+  ];
+  return items.filter((item) => !item.perm || perms.has(item.perm));
+}
+
 export default function DashLayout({ children }) {
-  const { user, loading, logout } = useApp();
+  const { user, setUser, loading, logout } = useApp();
   const router = useRouter();
   const path = usePathname();
   const [counts, setCounts] = useState({});
   const [notif, setNotif] = useState({ unread: 0, unread_chat: 0 });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [accessState, setAccessState] = useState({ checked: false, allowed: true, message: '' });
 
   useEffect(() => {
     try {
@@ -90,13 +85,43 @@ export default function DashLayout({ children }) {
     setSidebarOpen(false);
   }, [path]);
 
+  // Fitur 16: Cek izin akses halaman langsung ke server pada setiap perpindahan alamat
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    setAccessState((s) => ({ ...s, checked: false }));
+    api(`/auth/check-access?path=${encodeURIComponent(path)}`)
+      .then((d) => {
+        if (!active) return;
+        setAccessState({ checked: true, allowed: true, message: '' });
+        if (Array.isArray(d.permissions)) {
+          setUser((prev) => {
+            if (!prev) return prev;
+            const same =
+              JSON.stringify(prev.permissions || []) === JSON.stringify(d.permissions) &&
+              JSON.stringify(prev.roles || []) === JSON.stringify(d.roles || []);
+            return same ? prev : { ...prev, permissions: d.permissions, roles: d.roles };
+          });
+        }
+      })
+      .catch((e) => {
+        if (!active) return;
+        setAccessState({
+          checked: true,
+          allowed: false,
+          message: e.message || 'Akses ditolak: Anda tidak memiliki izin membuka halaman ini.',
+        });
+      });
+    return () => { active = false; };
+  }, [user?.id, path]);
+
   useEffect(() => {
     if (!user) return;
     const tick = async () => {
       try {
         const n = await api('/notifications');
         setNotif({ unread: n.unread, unread_chat: n.unread_chat });
-        if (user.role === 'tenant') {
+        if ((user.permissions || []).includes('bookings.approve')) {
           const s = await api('/tenant/stats');
           setCounts({ pesanan: s.pending_bookings, pengaduan: s.open_complaints });
         }
@@ -111,8 +136,12 @@ export default function DashLayout({ children }) {
     return <div className="empty" style={{ paddingTop: 140 }}>Memuat sesi Anda...</div>;
   }
 
-  const menu = MENUS[user.role] || [];
+  const menu = buildMenu(user);
   const count = (k) => (k === 'chat' ? notif.unread_chat : counts[k]);
+  const roleLabelText =
+    Array.isArray(user.roles) && user.roles.length
+      ? user.roles.map((r) => ROLE_LABEL[r] || r).join(' + ')
+      : ROLE_LABEL[user.role] || user.role;
 
   return (
     <div className={`shell ${collapsed ? 'collapsed' : ''}`}>
@@ -136,7 +165,7 @@ export default function DashLayout({ children }) {
           </button>
         </div>
 
-        <div className="sep">{ROLE_LABEL[user.role]}</div>
+        <div className="sep">{roleLabelText}</div>
 
         {menu.map((item) => {
           const Icon = MENU_ICONS[item.icon] || LayoutDashboard;
@@ -191,7 +220,7 @@ export default function DashLayout({ children }) {
             >
               {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
             </button>
-            <span className="small muted">Portal &bull; <b>{ROLE_LABEL[user.role]}</b></span>
+            <span className="small muted">Portal &bull; <b>{roleLabelText}</b></span>
           </div>
 
           <div className="row gap-s">
@@ -216,13 +245,26 @@ export default function DashLayout({ children }) {
               <Avatar user={user} />
               <div className="small" style={{ lineHeight: 1.2 }}>
                 <b>{user.name}</b>
-                <div className="xs muted">{ROLE_LABEL[user.role]}</div>
+                <div className="xs muted">{roleLabelText}</div>
               </div>
             </Link>
           </div>
         </div>
 
-        <main className="content">{children}</main>
+        <main className="content">
+          {!accessState.checked ? (
+            <div className="empty">Memeriksa izin akses...</div>
+          ) : !accessState.allowed ? (
+            <div className="card" style={{ maxWidth: 520, margin: '40px auto', textAlign: 'center', padding: 32 }}>
+              <Shield size={36} style={{ margin: '0 auto 12px', color: 'var(--bad)' }} />
+              <h2>403 &mdash; Akses Ditolak</h2>
+              <p className="muted small mt-sm mb">{accessState.message}</p>
+              <Link href="/dashboard" className="btn primary sm">Kembali ke Dashboard</Link>
+            </div>
+          ) : (
+            children
+          )}
+        </main>
       </div>
     </div>
   );

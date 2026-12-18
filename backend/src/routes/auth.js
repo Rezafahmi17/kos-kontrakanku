@@ -12,6 +12,7 @@ const {
   buildSimulatedProfile,
   exchangeRealOAuthCode,
 } = require('../utils/oauthProviders');
+const { assignRoleByCode, getUserRbac, getRequiredPermissionForPath } = require('../utils/rbac');
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -109,6 +110,7 @@ router.post(
         'INSERT INTO users (name,email,password,phone,role,status,identity_doc,agreement_pdf) VALUES (?,?,?,?,?,?,?,?)',
         [name, email, hash, phone, r, status, idFile, pdfFile]
       );
+      await assignRoleByCode(ins.insertId, r);
       if (r === 'tenant') {
         const [admins] = await db.query("SELECT id FROM users WHERE role='super_admin'");
         for (const a of admins) {
@@ -228,7 +230,8 @@ router.post('/login', async (req, res) => {
     );
     await logActivity(u.id, 'login', 'users', u.id);
     await recordLogin(req, u.id, u.email, 'success', 'Berhasil masuk');
-    res.json({ token: sign(u, jti), user: u });
+    const rbac = await getUserRbac(u.id);
+    res.json({ token: sign(u, jti), user: { ...u, ...rbac } });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
@@ -274,7 +277,8 @@ router.post('/verify-2fa', async (req, res) => {
     );
     await logActivity(u.id, 'login_2fa', 'users', u.id);
     await recordLogin(req, u.id, u.email, 'success', 'Berhasil masuk (2FA)');
-    res.json({ token: sign(u, jti), user: u });
+    const rbac = await getUserRbac(u.id);
+    res.json({ token: sign(u, jti), user: { ...u, ...rbac } });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
@@ -480,6 +484,7 @@ router.post('/oauth/:provider/callback', async (req, res) => {
          VALUES ($1, $2, $3, $4)`,
         [u.id, cfg.id, profile.provider_user_id, profile.email]
       );
+      await assignRoleByCode(u.id, 'customer', client);
     } else if (u.status !== 'active') {
       await client.query('COMMIT');
       await recordLogin(req, u.id, u.email, 'failed', `Akun berstatus ${u.status} (${cfg.label} OAuth)`);
@@ -503,7 +508,8 @@ router.post('/oauth/:provider/callback', async (req, res) => {
     }
     await logActivity(u.id, `login_${cfg.id}`, 'users', u.id);
     await recordLogin(req, u.id, u.email, 'success', isNewUser ? `Daftar & masuk via ${cfg.label}` : `Masuk via ${cfg.label}`);
-    res.json({ token: sign(u, jti), user: u, is_new_user: isNewUser, provider: cfg.id });
+    const rbac = await getUserRbac(u.id);
+    res.json({ token: sign(u, jti), user: { ...u, ...rbac }, is_new_user: isNewUser, provider: cfg.id });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') {
@@ -570,9 +576,10 @@ router.post('/oauth/confirm-merge', async (req, res) => {
 
     await logActivity(u.id, `merge_${mr.provider}`, 'external_identities', u.id);
     await recordLogin(req, u.id, u.email, 'success', `Penggabungan & masuk via ${mr.provider.toUpperCase()}`);
+    const rbac = await getUserRbac(u.id);
     res.json({
       token: sign(u, jti),
-      user: u,
+      user: { ...u, ...rbac },
       merged: true,
       provider: mr.provider,
       message: `Akun ${mr.provider.toUpperCase()} berhasil digabungkan ke akun Anda`,
@@ -665,7 +672,8 @@ router.post('/magic-link/verify', async (req, res) => {
 
     await logActivity(u.id, 'login_magic_link', 'users', u.id);
     await recordLogin(req, u.id, u.email, 'success', 'Masuk via tautan sekali pakai');
-    res.json({ token: sign(u, jti), user: u });
+    const rbac = await getUserRbac(u.id);
+    res.json({ token: sign(u, jti), user: { ...u, ...rbac } });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ message: e.message });
@@ -823,6 +831,28 @@ router.post('/reset-password', async (req, res) => {
 
 router.get('/me', auth, (req, res) => res.json({ user: req.user }));
 
+// Fitur 16: Pemeriksaan izin di sisi server pada setiap akses halaman atau aksi
+router.get('/check-access', auth, (req, res) => {
+  const pathParam = String(req.query.path || '').trim();
+  const permParam = String(req.query.permission || '').trim();
+  const required = permParam || getRequiredPermissionForPath(pathParam);
+  const perms = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+
+  if (required && !perms.includes(required)) {
+    return res.status(403).json({
+      allowed: false,
+      required_permission: required,
+      message: `Akses ditolak: Anda tidak memiliki izin (${required}) untuk membuka halaman ini.`,
+    });
+  }
+  res.json({
+    allowed: true,
+    required_permission: required || null,
+    roles: req.user.roles,
+    permissions: perms,
+  });
+});
+
 router.post('/logout', auth, async (req, res) => {
   await db.query('UPDATE user_sessions SET revoked=1 WHERE jti=? AND user_id=?', [req.sessionJti, req.user.id]);
   res.json({ message: 'Berhasil keluar' });
@@ -895,7 +925,8 @@ router.put('/profile', auth, upload.single('photo'), async (req, res) => {
     if (req.file) { fields.push('photo=?'); vals.push(req.file.filename); removeFile(u.photo); }
     if (fields.length) await db.query(`UPDATE users SET ${fields.join(',')} WHERE id=?`, [...vals, u.id]);
     const [out] = await db.query('SELECT id,name,email,phone,role,status,photo,two_factor_enabled,has_password FROM users WHERE id=?', [u.id]);
-    res.json({ message: 'Profil berhasil diperbarui', user: out[0] });
+    const rbac = await getUserRbac(u.id);
+    res.json({ message: 'Profil berhasil diperbarui', user: { ...out[0], ...rbac } });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }

@@ -1,11 +1,11 @@
 const router = require('express').Router();
 const db = require('../config/db');
-const { auth, role } = require('../middleware/auth');
+const { auth, requirePermission } = require('../middleware/auth');
 const { notify, logActivity, sendMail } = require('../utils/notify');
 
-router.use(auth, role('super_admin'));
+router.use(auth);
 
-router.get('/stats', async (req, res) => {
+router.get('/stats', requirePermission('tenants.manage'), async (req, res) => {
   const one = async (sql) => (await db.query(sql))[0][0].c;
   res.json({
     tenants_active: await one("SELECT COUNT(*) c FROM users WHERE role='tenant' AND status='active'"),
@@ -20,7 +20,7 @@ router.get('/stats', async (req, res) => {
 });
 
 // Konfirmasi / ubah status akun tenan dengan alasan tercatat
-router.get('/tenants', async (req, res) => {
+router.get('/tenants', requirePermission('tenants.manage'), async (req, res) => {
   const { status } = req.query;
   const [rows] = await db.query(
     `SELECT u.id,u.name,u.email,u.phone,u.status,u.photo,u.identity_doc,u.agreement_pdf,u.created_at,
@@ -68,18 +68,18 @@ async function updateAccountStatus(req, res, expectedRole) {
   res.json({ message: `Akun ${label}` });
 }
 
-router.put('/tenants/:id/status', (req, res) => updateAccountStatus(req, res, 'tenant'));
+router.put('/tenants/:id/status', requirePermission('tenants.manage'), (req, res) => updateAccountStatus(req, res, 'tenant'));
 
-router.get('/customers', async (req, res) => {
+router.get('/customers', requirePermission('tenants.manage'), async (req, res) => {
   const [rows] = await db.query(
     "SELECT id,name,email,phone,status,created_at FROM users WHERE role='customer' ORDER BY created_at DESC"
   );
   res.json(rows);
 });
 
-router.put('/customers/:id/status', (req, res) => updateAccountStatus(req, res, 'customer'));
+router.put('/customers/:id/status', requirePermission('tenants.manage'), (req, res) => updateAccountStatus(req, res, 'customer'));
 
-router.get('/status-logs', async (req, res) => {
+router.get('/status-logs', requirePermission('tenants.manage'), async (req, res) => {
   const [rows] = await db.query(
     `SELECT s.*, tu.name target_name, tu.email target_email, tu.role target_role, au.name actor_name
      FROM account_status_logs s
@@ -90,13 +90,150 @@ router.get('/status-logs', async (req, res) => {
   res.json(rows);
 });
 
-router.get('/activity-logs', async (req, res) => {
+router.get('/activity-logs', requirePermission('tenants.manage'), async (req, res) => {
   const [rows] = await db.query(
     `SELECT a.*, u.name user_name, u.role user_role
      FROM activity_logs a LEFT JOIN users u ON u.id=a.user_id
      ORDER BY a.id DESC LIMIT 100`
   );
   res.json(rows);
+});
+
+// --- FITUR 13 & 14: Manajemen Peran, Izin, dan Penetapan Peran Pengguna (RBAC Dinamis) ---
+router.get('/rbac/roles', requirePermission('roles.manage'), async (req, res) => {
+  const [roles] = await db.query('SELECT * FROM roles ORDER BY id ASC');
+  const [mappings] = await db.query(
+    `SELECT rp.role_id, p.id permission_id, p.code, p.name
+     FROM role_permissions rp
+     JOIN permissions p ON p.id = rp.permission_id
+     ORDER BY p.id ASC`
+  );
+  const byRole = {};
+  for (const m of mappings) {
+    if (!byRole[m.role_id]) byRole[m.role_id] = [];
+    byRole[m.role_id].push({ id: m.permission_id, code: m.code, name: m.name });
+  }
+  res.json(roles.map((r) => ({ ...r, permissions: byRole[r.id] || [] })));
+});
+
+router.post('/rbac/roles', requirePermission('roles.manage'), async (req, res) => {
+  try {
+    const code = String(req.body.code || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    const name = String(req.body.name || '').trim();
+    const description = req.body.description ? String(req.body.description).trim() : null;
+    if (!code || !name) return res.status(400).json({ message: 'Kode dan nama peran wajib diisi' });
+    const [ins] = await db.query('INSERT INTO roles (code, name, description) VALUES (?, ?, ?)', [code, name, description]);
+    await logActivity(req.user.id, `create_role_${code}`, 'roles', ins.insertId);
+    res.status(201).json({ id: ins.insertId, code, name, description, permissions: [] });
+  } catch (e) {
+    if (e.code === '23505') return res.status(409).json({ message: 'Kode peran sudah ada' });
+    res.status(500).json({ message: e.message });
+  }
+});
+
+router.get('/rbac/permissions', requirePermission('roles.manage'), async (req, res) => {
+  const [rows] = await db.query('SELECT * FROM permissions ORDER BY id ASC');
+  res.json(rows);
+});
+
+router.post('/rbac/permissions', requirePermission('roles.manage'), async (req, res) => {
+  try {
+    const code = String(req.body.code || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    const name = String(req.body.name || '').trim();
+    const description = req.body.description ? String(req.body.description).trim() : null;
+    if (!code || !name) return res.status(400).json({ message: 'Kode dan nama izin wajib diisi' });
+    const [ins] = await db.query('INSERT INTO permissions (code, name, description) VALUES (?, ?, ?)', [code, name, description]);
+    await logActivity(req.user.id, `create_permission_${code}`, 'permissions', ins.insertId);
+    res.status(201).json({ id: ins.insertId, code, name, description });
+  } catch (e) {
+    if (e.code === '23505') return res.status(409).json({ message: 'Kode izin sudah ada' });
+    res.status(500).json({ message: e.message });
+  }
+});
+
+router.put('/rbac/roles/:id/permissions', requirePermission('roles.manage'), async (req, res) => {
+  const roleId = Number(req.params.id);
+  const permIds = Array.isArray(req.body.permission_ids) ? req.body.permission_ids.map(Number).filter(Boolean) : [];
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const rCheck = await client.query('SELECT id, code FROM roles WHERE id=$1', [roleId]);
+    if (!rCheck.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Peran tidak ditemukan' });
+    }
+    await client.query('DELETE FROM role_permissions WHERE role_id=$1', [roleId]);
+    for (const pid of permIds) {
+      await client.query(
+        'INSERT INTO role_permissions (role_id, permission_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [roleId, pid]
+      );
+    }
+    await client.query('COMMIT');
+    await logActivity(req.user.id, `update_role_perms_${rCheck.rows[0].code}`, 'roles', roleId);
+    res.json({ message: 'Daftar izin peran berhasil diperbarui' });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ message: e.message });
+  } finally {
+    client.release();
+  }
+});
+
+router.get('/rbac/users', requirePermission('roles.manage'), async (req, res) => {
+  const [users] = await db.query('SELECT id, name, email, role, status FROM users ORDER BY id ASC');
+  const [ur] = await db.query(
+    `SELECT ur.user_id, r.id role_id, r.code, r.name
+     FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+     ORDER BY r.id ASC`
+  );
+  const [up] = await db.query(
+    `SELECT DISTINCT ur.user_id, p.code
+     FROM user_roles ur
+     JOIN role_permissions rp ON rp.role_id = ur.role_id
+     JOIN permissions p ON p.id = rp.permission_id
+     ORDER BY p.code ASC`
+  );
+  const roleMap = {};
+  for (const x of ur) {
+    if (!roleMap[x.user_id]) roleMap[x.user_id] = [];
+    roleMap[x.user_id].push({ id: x.role_id, code: x.code, name: x.name });
+  }
+  const permMap = {};
+  for (const x of up) {
+    if (!permMap[x.user_id]) permMap[x.user_id] = [];
+    permMap[x.user_id].push(x.code);
+  }
+  res.json(users.map((u) => ({ ...u, roles: roleMap[u.id] || [], permissions: permMap[u.id] || [] })));
+});
+
+router.put('/rbac/users/:id/roles', requirePermission('roles.manage'), async (req, res) => {
+  const targetUserId = Number(req.params.id);
+  const roleIds = Array.isArray(req.body.role_ids) ? req.body.role_ids.map(Number).filter(Boolean) : [];
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const uCheck = await client.query('SELECT id FROM users WHERE id=$1', [targetUserId]);
+    if (!uCheck.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Pengguna tidak ditemukan' });
+    }
+    await client.query('DELETE FROM user_roles WHERE user_id=$1', [targetUserId]);
+    for (const rid of roleIds) {
+      await client.query(
+        'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [targetUserId, rid]
+      );
+    }
+    await client.query('COMMIT');
+    await logActivity(req.user.id, 'update_user_roles', 'user_roles', targetUserId);
+    res.json({ message: 'Peran pengguna berhasil diperbarui dan langsung berlaku' });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ message: e.message });
+  } finally {
+    client.release();
+  }
 });
 
 module.exports = router;
