@@ -18,6 +18,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="id">
       <body>
+        <a href="#main-content" className="skip-link">Lewati ke konten utama</a>
         <Providers>{children}</Providers>
       </body>
     </html>

@@ -71,7 +71,33 @@ export default function DashLayout({ children }) {
   const [notif, setNotif] = useState({ unread: 0, unread_chat: 0 });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [lang, setLang] = useState('id');
+  const [tMap, setTMap] = useState({});
   const [accessState, setAccessState] = useState({ checked: false, allowed: true, message: '' });
+
+  useEffect(() => {
+    if (!user) return;
+    api('/ux/language')
+      .then((d) => {
+        const chosen = d?.preferred_lang || 'id';
+        setLang(chosen);
+        return api(`/ux/i18n?lang=${chosen}`);
+      })
+      .then((tr) => setTMap(tr?.messages || {}))
+      .catch(() => {});
+  }, [user?.id]);
+
+  const toggleLanguage = async () => {
+    const next = lang === 'id' ? 'en' : 'id';
+    setLang(next);
+    try {
+      await api('/ux/language', { method: 'PUT', body: { lang: next } });
+      const tr = await api(`/ux/i18n?lang=${next}`);
+      setTMap(tr?.messages || {});
+    } catch {}
+  };
+
+  const t = (key, fallback) => tMap[key] || fallback;
 
   useEffect(() => {
     try {
@@ -205,7 +231,7 @@ export default function DashLayout({ children }) {
             aria-label="Keluar Akun"
           >
             <LogOut size={18} style={{ flexShrink: 0 }} />
-            <span className="item-label">Keluar Akun</span>
+            <span className="item-label">{t('nav.logout', 'Keluar Akun')}</span>
           </button>
         </div>
       </aside>
@@ -234,7 +260,16 @@ export default function DashLayout({ children }) {
           </div>
 
           <div className="row gap-s">
-            <Link href="/notifikasi" className="btn sec sm" style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn sec sm"
+              onClick={toggleLanguage}
+              aria-label="Ganti Bahasa"
+              title="Ganti Bahasa (ID / EN)"
+            >
+              {lang.toUpperCase()}
+            </button>
+            <Link href="/notifikasi" className="btn sec sm" aria-label="Notifikasi" style={{ position: 'relative' }}>
               <Bell size={15} />
               {notif.unread > 0 && (
                 <span
@@ -261,7 +296,7 @@ export default function DashLayout({ children }) {
           </div>
         </div>
 
-        <main className="content">
+        <main id="main-content" tabIndex={-1} className="content">
           {!accessState.checked ? (
             <div className="empty">Memeriksa izin akses...</div>
           ) : !accessState.allowed ? (
