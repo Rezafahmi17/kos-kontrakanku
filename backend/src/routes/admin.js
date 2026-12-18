@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const db = require('../config/db');
 const { auth, role } = require('../middleware/auth');
-const { notify, sendMail } = require('../utils/notify');
+const { notify, logActivity, sendMail } = require('../utils/notify');
 
 router.use(auth, role('super_admin'));
 
@@ -39,8 +39,18 @@ router.put('/tenants/:id/status', async (req, res) => {
   await db.query('UPDATE users SET status=? WHERE id=?', [status, req.params.id]);
   const label = { active: 'dikonfirmasi/diaktifkan', rejected: 'ditolak', suspended: 'dinonaktifkan', pending: 'dikembalikan ke menunggu' }[status];
   await notify(rows[0].id, 'Status akun diperbarui', `Akun Anda ${label} oleh Super Admin`, '/profil');
+  await logActivity(req.user.id, `tenant_status_${status}`, 'users', rows[0].id);
   sendMail({ to: rows[0].email, subject: 'Status akun SIMKOS Anda', text: `Halo ${rows[0].name},\n\nAkun tenan Anda telah ${label} oleh Super Admin.\n\nSIMKOS` });
   res.json({ message: `Akun tenan ${label}` });
+});
+
+router.get('/activity-logs', async (req, res) => {
+  const [rows] = await db.query(
+    `SELECT a.*, u.name user_name, u.role user_role
+     FROM activity_logs a LEFT JOIN users u ON u.id=a.user_id
+     ORDER BY a.id DESC LIMIT 100`
+  );
+  res.json(rows);
 });
 
 router.get('/customers', async (req, res) => {

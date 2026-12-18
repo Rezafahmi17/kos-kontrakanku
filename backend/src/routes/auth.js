@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const db = require('../config/db');
 const { auth, sign } = require('../middleware/auth');
 const { upload, uploadDocs, removeFile } = require('../middleware/upload');
-const { notify, sendMail } = require('../utils/notify');
+const { notify, logActivity, sendMail } = require('../utils/notify');
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -84,6 +84,7 @@ router.post('/login', async (req, res) => {
     if (u.status === 'rejected') return res.status(403).json({ message: 'Pendaftaran akun Anda ditolak' });
     if (u.status === 'suspended') return res.status(403).json({ message: 'Akun Anda dinonaktifkan' });
     delete u.password;
+    await logActivity(u.id, 'login', 'users', u.id);
     res.json({ token: sign(u), user: u });
   } catch (e) {
     res.status(500).json({ message: e.message });

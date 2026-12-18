@@ -2,7 +2,7 @@ const router = require('express').Router();
 const db = require('../config/db');
 const { auth, role } = require('../middleware/auth');
 const { upload } = require('../middleware/upload');
-const { notify, sendMail } = require('../utils/notify');
+const { notify, logActivity, sendMail } = require('../utils/notify');
 
 router.use(auth);
 
@@ -66,6 +66,7 @@ router.put('/bookings/:id/status', async (req, res) => {
     }
   }
   await db.query('UPDATE bookings SET status=? WHERE id=?', [status, b.id]);
+  await logActivity(req.user.id, `booking_${status}`, 'bookings', b.id);
   if (status === 'approved') {
     await db.query("UPDATE rooms SET status='occupied' WHERE id=?", [b.room_id]);
     // tolak otomatis pemesanan pending lain untuk kamar yang sama
@@ -120,6 +121,7 @@ router.put('/payments/:id/status', role('tenant'), async (req, res) => {
   const [rows] = await db.query(`${PAY_SQL} WHERE pay.id=? AND p.tenant_id=?`, [req.params.id, req.user.id]);
   if (!rows.length) return res.status(404).json({ message: 'Transaksi tidak ditemukan' });
   await db.query('UPDATE payments SET status=? WHERE id=?', [status, req.params.id]);
+  await logActivity(req.user.id, `payment_${status}`, 'payments', req.params.id);
   await notify(rows[0].customer_id, status === 'paid' ? 'Pembayaran diterima' : 'Pembayaran ditolak', `${rows[0].code} - ${rows[0].room_name}`, '/transaksi');
   res.json({ message: status === 'paid' ? 'Pembayaran dikonfirmasi' : 'Pembayaran ditolak' });
 });

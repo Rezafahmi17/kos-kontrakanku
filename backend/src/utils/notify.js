@@ -9,6 +9,17 @@ async function notify(userId, title, body = null, link = null) {
   }
 }
 
+async function logActivity(userId, action, targetTable = null, targetId = null) {
+  try {
+    await db.query(
+      'INSERT INTO activity_logs (user_id,action,target_table,target_id) VALUES (?,?,?,?)',
+      [userId || null, action, targetTable, targetId ? Number(targetId) : null]
+    );
+  } catch (e) {
+    console.error('logActivity error', e.message);
+  }
+}
+
 let transporter = null;
 function getTransporter() {
   if (transporter || !process.env.SMTP_HOST) return transporter;
@@ -36,4 +47,4 @@ async function sendMail({ to, subject, text }) {
   }
 }
 
-module.exports = { notify, sendMail };
+module.exports = { notify, logActivity, sendMail };
