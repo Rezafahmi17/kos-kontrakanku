@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   identity_doc VARCHAR(255) NULL,
   agreement_pdf VARCHAR(255) NULL,
   two_factor_enabled SMALLINT NOT NULL DEFAULT 1,
+  has_password SMALLINT NOT NULL DEFAULT 1,
   failed_attempts INT NOT NULL DEFAULT 0,
   locked_until TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -96,6 +97,29 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS oauth_merge_requests (
+  id SERIAL PRIMARY KEY,
+  merge_token_hash VARCHAR(128) NOT NULL UNIQUE,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider VARCHAR(30) NOT NULL CHECK (provider IN ('google', 'facebook', 'x')),
+  provider_user_id VARCHAR(150) NOT NULL,
+  provider_email VARCHAR(150) NULL,
+  used SMALLINT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS magic_login_tokens (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email VARCHAR(150) NOT NULL,
+  token_hash VARCHAR(128) NOT NULL UNIQUE,
+  used SMALLINT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_magic_tokens_user ON magic_login_tokens (user_id, used);
 
 CREATE TABLE IF NOT EXISTS properties (
   id SERIAL PRIMARY KEY,

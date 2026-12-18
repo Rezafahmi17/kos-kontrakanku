@@ -24,7 +24,7 @@ async function auth(req, res, next) {
     if (!sess.length) {
       return res.status(401).json({ message: 'Sesi telah kedaluwarsa atau diakhiri, silakan login ulang' });
     }
-    const [rows] = await db.query('SELECT id,name,email,phone,role,status,photo,two_factor_enabled FROM users WHERE id=?', [payload.id]);
+    const [rows] = await db.query('SELECT id,name,email,phone,role,status,photo,two_factor_enabled,has_password FROM users WHERE id=?', [payload.id]);
     if (!rows.length) return res.status(401).json({ message: 'Akun tidak ditemukan' });
     if (rows[0].status !== 'active') return res.status(403).json({ message: 'Akun tidak aktif' });
     req.user = rows[0];

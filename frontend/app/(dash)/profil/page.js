@@ -24,6 +24,7 @@ export default function Profil() {
   const [history, setHistory] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [identities, setIdentities] = useState([]);
+  const [socialHistory, setSocialHistory] = useState([]);
   const [linkForm, setLinkForm] = useState({ provider: 'google', provider_user_id: '', provider_email: '' });
   const [scope, setScope] = useState('mine');
 
@@ -36,13 +37,20 @@ export default function Profil() {
       .catch(() => setHistory([]));
   }, [scope, user.role]);
 
+  const loadSocial = () => {
+    api('/auth/external-identities')
+      .then((d) => setIdentities(Array.isArray(d) ? d : []))
+      .catch(() => setIdentities([]));
+    api('/auth/external-identities/history')
+      .then((d) => setSocialHistory(Array.isArray(d) ? d : []))
+      .catch(() => setSocialHistory([]));
+  };
+
   useEffect(() => {
     api('/auth/sessions')
       .then((d) => setSessions(Array.isArray(d) ? d : []))
       .catch(() => setSessions([]));
-    api('/auth/external-identities')
-      .then((d) => setIdentities(Array.isArray(d) ? d : []))
-      .catch(() => setIdentities([]));
+    loadSocial();
   }, []);
 
   const linkProvider = async (e) => {
@@ -50,8 +58,8 @@ export default function Profil() {
     try {
       const d = await api('/auth/external-identities/link', { method: 'POST', body: linkForm });
       toast(d.message);
-      setIdentities((prev) => [...prev, d]);
       setLinkForm({ ...linkForm, provider_user_id: '', provider_email: '' });
+      loadSocial();
     } catch (e2) {
       toast(e2.message, 'bad');
     }
@@ -61,7 +69,7 @@ export default function Profil() {
     try {
       const d = await api(`/auth/external-identities/${id}`, { method: 'DELETE' });
       toast(d.message);
-      setIdentities((prev) => prev.filter((x) => x.id !== id));
+      loadSocial();
     } catch (e2) {
       toast(e2.message, 'bad');
     }
@@ -159,18 +167,20 @@ export default function Profil() {
         <div style={{ marginTop: 28, paddingTop: 20, borderTop: '1px solid var(--border)' }}>
           <div className="row gap-s mb">
             <Lock size={18} className="muted" />
-            <h3>Ubah Kata Sandi (Opsional)</h3>
+            <h3>{Number(user.has_password ?? 1) === 1 ? 'Ubah Kata Sandi (Opsional)' : 'Buat Kata Sandi Akun (Belum Diatur)'}</h3>
           </div>
           <div className="grid2">
-            <div className="field">
-              <label>Kata Sandi Saat Ini</label>
-              <input
-                type="password"
-                placeholder="Kata sandi lama"
-                value={f.current_password}
-                onChange={set('current_password')}
-              />
-            </div>
+            {Number(user.has_password ?? 1) === 1 && (
+              <div className="field">
+                <label>Kata Sandi Saat Ini</label>
+                <input
+                  type="password"
+                  placeholder="Kata sandi lama"
+                  value={f.current_password}
+                  onChange={set('current_password')}
+                />
+              </div>
+            )}
             <div className="field">
               <label>Kata Sandi Baru</label>
               <input
@@ -308,6 +318,30 @@ export default function Profil() {
             <span>Tautkan Akun</span>
           </button>
         </form>
+
+        {socialHistory.length > 0 && (
+          <div className="mt">
+            <div className="xs muted mb-sm">Riwayat penautan &amp; pelepasan akun sosial:</div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>Aktivitas</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {socialHistory.map((sh) => (
+                    <tr key={sh.id}>
+                      <td className="small muted">{waktu(sh.created_at)}</td>
+                      <td className="small"><code>{sh.action}</code></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card">

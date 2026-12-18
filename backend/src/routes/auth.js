@@ -6,6 +6,12 @@ const { auth, sign } = require('../middleware/auth');
 const { upload, uploadDocs, removeFile } = require('../middleware/upload');
 const { notify, logActivity, sendMail } = require('../utils/notify');
 const { validatePassword } = require('../utils/passwordPolicy');
+const {
+  getProviderConfig,
+  getCredentials,
+  buildSimulatedProfile,
+  exchangeRealOAuthCode,
+} = require('../utils/oauthProviders');
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -274,78 +280,89 @@ router.post('/verify-2fa', async (req, res) => {
   }
 });
 
-// OAuth Google — tahap 1: mulai otorisasi dengan state CSRF berbatas waktu
-router.get('/oauth/google/start', async (req, res) => {
+// OAuth generik (Google, Facebook, X) — tahap 1: mulai otorisasi dengan state CSRF
+router.get('/oauth/:provider/start', async (req, res) => {
   try {
+    const cfg = getProviderConfig(req.params.provider);
+    if (!cfg) return res.status(400).json({ message: 'Penyedia OAuth tidak didukung' });
+
     const state = crypto.randomUUID();
     const roleHint = req.query.role === 'tenant' ? 'tenant' : 'customer';
     await db.query(
-      "INSERT INTO oauth_states (state, provider, role_hint, expires_at) VALUES (?, 'google', ?, NOW() + INTERVAL '10 minutes')",
-      [state, roleHint]
+      "INSERT INTO oauth_states (state, provider, role_hint, expires_at) VALUES (?, ?, ?, NOW() + INTERVAL '10 minutes')",
+      [state, cfg.id, roleHint]
     );
 
-    const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
-    const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
-    if (clientId && clientSecret) {
-      const fallbackRedirect = `${String(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/login?oauth=google`;
+    const creds = getCredentials(cfg);
+    if (creds.configured) {
+      const fallbackRedirect = `${String(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/login?oauth=${cfg.id}`;
       const redirectUri = String(req.query.redirect_uri || fallbackRedirect).trim();
       const params = new URLSearchParams({
-        client_id: clientId,
+        client_id: creds.clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: 'openid email profile',
+        scope: cfg.scope,
         state,
-        prompt: 'select_account',
+        ...cfg.extraAuthParams,
       });
       return res.json({
-        mode: 'google',
+        mode: cfg.id,
+        provider: cfg.id,
         state,
-        authUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+        authUrl: `${cfg.authUrl}?${params.toString()}`,
       });
     }
 
     return res.json({
       mode: 'oauth_sim',
+      provider: cfg.id,
       state,
-      authUrl: `/oauth/google?state=${encodeURIComponent(state)}`,
+      authUrl: `/oauth/${cfg.id}?state=${encodeURIComponent(state)}`,
     });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
 });
 
-// OAuth Google (mode alur persetujuan lokal) — tahap 2: terbitkan kode otorisasi sekali pakai
-router.post('/oauth/google/authorize', async (req, res) => {
+// OAuth generik (mode persetujuan lokal) — tahap 2: terbitkan kode otorisasi sekali pakai
+router.post('/oauth/:provider/authorize', async (req, res) => {
   try {
+    const cfg = getProviderConfig(req.params.provider);
+    if (!cfg) return res.status(400).json({ message: 'Penyedia OAuth tidak didukung' });
+
     const state = String(req.body.state || '').trim();
     const email = String(req.body.email || '').trim().toLowerCase();
     const name = String(req.body.name || '').trim();
 
     if (!state) return res.status(400).json({ message: 'Parameter state OAuth tidak valid' });
-    if (!emailRe.test(email)) return res.status(400).json({ message: 'Alamat email Google tidak valid' });
+    if (!emailRe.test(email)) return res.status(400).json({ message: `Alamat email ${cfg.label} tidak valid` });
 
-    const cleanName = (name || email.split('@')[0]).slice(0, 100);
     const [rows] = await db.query(
-      "SELECT id FROM oauth_states WHERE state=? AND provider='google' AND used=0 AND code IS NULL AND expires_at > NOW() LIMIT 1",
-      [state]
+      'SELECT id FROM oauth_states WHERE state=? AND provider=? AND used=0 AND code IS NULL AND expires_at > NOW() LIMIT 1',
+      [state, cfg.id]
     );
     if (!rows.length) {
-      return res.status(400).json({ message: 'Sesi otorisasi Google tidak valid atau sudah kedaluwarsa' });
+      return res.status(400).json({ message: `Sesi otorisasi ${cfg.label} tidak valid atau sudah kedaluwarsa` });
     }
 
     const code = crypto.randomUUID();
-    const providerUserId = `g-${crypto.createHash('sha256').update(email).digest('hex').slice(0, 24)}`;
-    const profileJson = JSON.stringify({ provider_user_id: providerUserId, email, name: cleanName });
-
-    await db.query('UPDATE oauth_states SET code=?, profile_json=? WHERE id=?', [code, profileJson, rows[0].id]);
-    res.json({ code, state });
+    const profile = buildSimulatedProfile(cfg, email, name);
+    await db.query('UPDATE oauth_states SET code=?, profile_json=? WHERE id=?', [
+      code,
+      JSON.stringify(profile),
+      rows[0].id,
+    ]);
+    res.json({ code, state, provider: cfg.id });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
 });
 
-// OAuth Google — tahap 3: tukar kode otorisasi, cocokkan/buat user + external_identities
-router.post('/oauth/google/callback', async (req, res) => {
+// OAuth generik — tahap 3: tukar kode, cocokkan identitas, atau minta konfirmasi gabung akun
+router.post('/oauth/:provider/callback', async (req, res) => {
+  const cfg = getProviderConfig(req.params.provider);
+  if (!cfg) return res.status(400).json({ message: 'Penyedia OAuth tidak didukung' });
+
   const code = String(req.body.code || '').trim();
   const state = String(req.body.state || '').trim();
   const oauthError = String(req.body.error || '').trim();
@@ -357,68 +374,43 @@ router.post('/oauth/google/callback', async (req, res) => {
     }
     const msg =
       oauthError === 'access_denied'
-        ? 'Login dengan Google dibatalkan oleh pengguna. Tidak ada akun yang dibuat.'
-        : `Login dengan Google gagal (${oauthError.slice(0, 40)}). Tidak ada akun yang dibuat.`;
-    await recordLogin(req, null, '-', 'failed', `Google OAuth: ${oauthError.slice(0, 80)}`);
+        ? `Login dengan ${cfg.label} dibatalkan oleh pengguna. Tidak ada akun yang dibuat.`
+        : `Login dengan ${cfg.label} gagal (${oauthError.slice(0, 40)}). Tidak ada akun yang dibuat.`;
+    await recordLogin(req, null, '-', 'failed', `${cfg.label} OAuth: ${oauthError.slice(0, 80)}`);
     return res.status(400).json({ message: msg });
   }
 
   if (!code || !state) {
-    return res.status(400).json({ message: 'Kode atau state OAuth Google tidak lengkap' });
+    return res.status(400).json({ message: `Kode atau state OAuth ${cfg.label} tidak lengkap` });
   }
 
   let profile = null;
   let stateRow = null;
   try {
     const [stRows] = await db.query(
-      "SELECT * FROM oauth_states WHERE state=? AND provider='google' AND used=0 AND expires_at > NOW() LIMIT 1",
-      [state]
+      'SELECT * FROM oauth_states WHERE state=? AND provider=? AND used=0 AND expires_at > NOW() LIMIT 1',
+      [state, cfg.id]
     );
     stateRow = stRows[0];
     if (!stateRow) {
-      return res.status(400).json({ message: 'Sesi OAuth Google tidak valid, sudah dipakai, atau kedaluwarsa' });
+      return res.status(400).json({ message: `Sesi OAuth ${cfg.label} tidak valid, sudah dipakai, atau kedaluwarsa` });
     }
 
     if (stateRow.profile_json) {
       if (stateRow.code !== code) {
-        return res.status(400).json({ message: 'Kode otorisasi Google tidak cocok' });
+        return res.status(400).json({ message: `Kode otorisasi ${cfg.label} tidak cocok` });
       }
       profile = JSON.parse(stateRow.profile_json);
-    } else if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
-      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          code,
-          client_id: process.env.GOOGLE_CLIENT_ID,
-          client_secret: process.env.GOOGLE_CLIENT_SECRET,
-          redirect_uri:
-            redirectUri ||
-            `${String(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/login?oauth=google`,
-          grant_type: 'authorization_code',
-        }),
-      });
-      const tokenData = await tokenRes.json().catch(() => ({}));
-      if (!tokenRes.ok || !tokenData.access_token) {
-        return res.status(400).json({ message: 'Gagal menukar token otorisasi Google. Silakan coba lagi.' });
-      }
-      const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-        headers: { Authorization: `Bearer ${tokenData.access_token}` },
-      });
-      const gUser = await userRes.json().catch(() => ({}));
-      if (!userRes.ok || !gUser.sub || !gUser.email) {
-        return res.status(400).json({ message: 'Gagal membaca profil akun Google Anda.' });
-      }
-      profile = {
-        provider_user_id: String(gUser.sub),
-        email: String(gUser.email).trim().toLowerCase(),
-        name: String(gUser.name || gUser.email.split('@')[0]).trim().slice(0, 100),
-      };
+    } else if (getCredentials(cfg).configured) {
+      const targetRedirect =
+        redirectUri ||
+        `${String(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/login?oauth=${cfg.id}`;
+      profile = await exchangeRealOAuthCode(cfg, code, targetRedirect);
     } else {
-      return res.status(400).json({ message: 'Konfigurasi Google OAuth tidak lengkap' });
+      return res.status(400).json({ message: `Konfigurasi OAuth ${cfg.label} tidak lengkap` });
     }
   } catch (e) {
-    return res.status(500).json({ message: e.message });
+    return res.status(400).json({ message: e.message });
   }
 
   const client = await db.pool.connect();
@@ -428,50 +420,69 @@ router.post('/oauth/google/callback', async (req, res) => {
     const usedRes = await client.query('UPDATE oauth_states SET used=1 WHERE id=$1 AND used=0', [stateRow.id]);
     if (usedRes.rowCount !== 1) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ message: 'Kode otorisasi Google sudah digunakan sebelumnya' });
+      return res.status(400).json({ message: `Kode otorisasi ${cfg.label} sudah digunakan sebelumnya` });
     }
 
+    // 1. Cek apakah identitas eksternal sudah terhubung ke akun lokal
     const extRes = await client.query(
       `SELECT u.* FROM external_identities ei
        JOIN users u ON u.id = ei.user_id
-       WHERE ei.provider = 'google' AND ei.provider_user_id = $1
+       WHERE ei.provider = $1 AND ei.provider_user_id = $2
        LIMIT 1`,
-      [profile.provider_user_id]
+      [cfg.id, profile.provider_user_id]
     );
 
     let u = extRes.rows[0] || null;
     let isNewUser = false;
 
     if (!u) {
+      // 2. Jika email sudah terdaftar pada akun lokal lain -> WAJIB verifikasi kepemilikan (Fitur 86)
       const byEmail = await client.query('SELECT * FROM users WHERE LOWER(email)=$1 LIMIT 1', [profile.email]);
       if (byEmail.rows[0]) {
-        u = byEmail.rows[0];
-      } else {
-        const randomHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
-        const insUser = await client.query(
-          `INSERT INTO users (name, email, password, role, status, two_factor_enabled)
-           VALUES ($1, $2, $3, 'customer', 'active', 0)
-           RETURNING *`,
-          [profile.name, profile.email, randomHash]
+        const existing = byEmail.rows[0];
+        if (existing.status !== 'active') {
+          await client.query('COMMIT');
+          await recordLogin(req, existing.id, existing.email, 'failed', `Akun berstatus ${existing.status} (${cfg.label} OAuth)`);
+          return res.status(403).json({ message: 'Akun ini sedang tidak aktif atau menunggu verifikasi admin' });
+        }
+
+        const rawMergeToken = crypto.randomBytes(32).toString('hex');
+        await client.query(
+          `INSERT INTO oauth_merge_requests (merge_token_hash, user_id, provider, provider_user_id, provider_email, expires_at)
+           VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '10 minutes')`,
+          [hashToken(rawMergeToken), existing.id, cfg.id, profile.provider_user_id, profile.email]
         );
-        u = insUser.rows[0];
-        isNewUser = true;
+        await client.query('COMMIT');
+        await recordLogin(req, existing.id, existing.email, 'failed', `Menunggu konfirmasi gabung akun ${cfg.label}`);
+        return res.json({
+          requires_merge_verification: true,
+          merge_token: rawMergeToken,
+          provider: cfg.id,
+          provider_label: cfg.label,
+          email: existing.email,
+          message: `Email ${existing.email} sudah terdaftar. Masukkan kata sandi akun lama Anda untuk menggabungkan akun ${cfg.label}.`,
+        });
       }
 
-      if (u.status !== 'active') {
-        await client.query('COMMIT');
-        await recordLogin(req, u.id, u.email, 'failed', `Akun berstatus ${u.status} (Google OAuth)`);
-        return res.status(403).json({ message: 'Akun ini sedang tidak aktif atau menunggu verifikasi admin' });
-      }
+      // 3. Pengguna benar-benar baru -> buat akun lokal (has_password=0) + identitas eksternal
+      const randomHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+      const insUser = await client.query(
+        `INSERT INTO users (name, email, password, role, status, two_factor_enabled, has_password)
+         VALUES ($1, $2, $3, 'customer', 'active', 0, 0)
+         RETURNING *`,
+        [profile.name, profile.email, randomHash]
+      );
+      u = insUser.rows[0];
+      isNewUser = true;
 
       await client.query(
         `INSERT INTO external_identities (user_id, provider, provider_user_id, provider_email)
-         VALUES ($1, 'google', $2, $3)`,
-        [u.id, profile.provider_user_id, profile.email]
+         VALUES ($1, $2, $3, $4)`,
+        [u.id, cfg.id, profile.provider_user_id, profile.email]
       );
     } else if (u.status !== 'active') {
       await client.query('COMMIT');
-      await recordLogin(req, u.id, u.email, 'failed', `Akun berstatus ${u.status} (Google OAuth)`);
+      await recordLogin(req, u.id, u.email, 'failed', `Akun berstatus ${u.status} (${cfg.label} OAuth)`);
       return res.status(403).json({ message: 'Akun ini sedang tidak aktif atau menunggu verifikasi admin' });
     }
 
@@ -488,15 +499,15 @@ router.post('/oauth/google/callback', async (req, res) => {
     delete u.locked_until;
 
     if (isNewUser) {
-      await notify(u.id, 'Selamat datang di SIMKOS', 'Akun Google Anda berhasil ditautkan dan siap digunakan', '/');
+      await notify(u.id, 'Selamat datang di SIMKOS', `Akun ${cfg.label} Anda berhasil ditautkan dan siap digunakan`, '/');
     }
-    await logActivity(u.id, 'login_google', 'users', u.id);
-    await recordLogin(req, u.id, u.email, 'success', isNewUser ? 'Daftar & masuk via Google' : 'Masuk via Google');
-    res.json({ token: sign(u, jti), user: u, is_new_user: isNewUser, provider: 'google' });
+    await logActivity(u.id, `login_${cfg.id}`, 'users', u.id);
+    await recordLogin(req, u.id, u.email, 'success', isNewUser ? `Daftar & masuk via ${cfg.label}` : `Masuk via ${cfg.label}`);
+    res.json({ token: sign(u, jti), user: u, is_new_user: isNewUser, provider: cfg.id });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') {
-      return res.status(409).json({ message: 'Identitas Google ini sudah tertaut ke akun lain' });
+      return res.status(409).json({ message: `Identitas ${cfg.label} ini sudah tertaut ke akun lain` });
     }
     res.status(500).json({ message: e.message });
   } finally {
@@ -504,10 +515,180 @@ router.post('/oauth/google/callback', async (req, res) => {
   }
 });
 
-// Daftar & tautkan identitas eksternal (Google, Facebook, X) milik pengguna aktif
+// Fitur 86: Konfirmasi penggabungan akun sosial dengan verifikasi kata sandi akun lama
+router.post('/oauth/confirm-merge', async (req, res) => {
+  const mergeToken = String(req.body.merge_token || '').trim();
+  const password = String(req.body.password || '');
+  if (!mergeToken || !password) {
+    return res.status(400).json({ message: 'Token penggabungan dan kata sandi akun lama wajib diisi' });
+  }
+
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const reqRes = await client.query(
+      'SELECT * FROM oauth_merge_requests WHERE merge_token_hash=$1 AND used=0 AND expires_at > NOW() LIMIT 1',
+      [hashToken(mergeToken)]
+    );
+    const mr = reqRes.rows[0];
+    if (!mr) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Permintaan penggabungan akun tidak valid atau sudah kedaluwarsa' });
+    }
+
+    const uRes = await client.query('SELECT * FROM users WHERE id=$1 LIMIT 1', [mr.user_id]);
+    const u = uRes.rows[0];
+    if (!u || u.status !== 'active') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ message: 'Akun tujuan tidak aktif atau tidak ditemukan' });
+    }
+
+    const ok = Number(u.has_password ?? 1) === 1 && (await bcrypt.compare(password, u.password));
+    if (!ok) {
+      await client.query('ROLLBACK');
+      await recordLogin(req, u.id, u.email, 'failed', `Verifikasi gabung akun ${mr.provider} gagal`);
+      return res.status(401).json({ message: 'Kata sandi akun lama salah. Penggabungan akun ditolak.' });
+    }
+
+    await client.query('UPDATE oauth_merge_requests SET used=1 WHERE id=$1', [mr.id]);
+    await client.query(
+      `INSERT INTO external_identities (user_id, provider, provider_user_id, provider_email)
+       VALUES ($1, $2, $3, $4)`,
+      [u.id, mr.provider, mr.provider_user_id, mr.provider_email]
+    );
+
+    const jti = crypto.randomUUID();
+    await client.query(
+      "INSERT INTO user_sessions (jti,user_id,ip_address,device,expires_at) VALUES ($1,$2,$3,$4,NOW() + INTERVAL '7 days')",
+      [jti, u.id, getClientIp(req), getClientDevice(req)]
+    );
+    await client.query('COMMIT');
+
+    delete u.password;
+    delete u.failed_attempts;
+    delete u.locked_until;
+
+    await logActivity(u.id, `merge_${mr.provider}`, 'external_identities', u.id);
+    await recordLogin(req, u.id, u.email, 'success', `Penggabungan & masuk via ${mr.provider.toUpperCase()}`);
+    res.json({
+      token: sign(u, jti),
+      user: u,
+      merged: true,
+      provider: mr.provider,
+      message: `Akun ${mr.provider.toUpperCase()} berhasil digabungkan ke akun Anda`,
+    });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (e.code === '23505') {
+      return res.status(409).json({ message: 'Identitas sosial ini sudah terhubung ke akun lain' });
+    }
+    res.status(500).json({ message: e.message });
+  } finally {
+    client.release();
+  }
+});
+
+// Fitur 87: Masuk tanpa kata sandi lewat tautan sekali pakai (token disimpan sebagai hash SHA-256)
+router.post('/magic-link/request', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!emailRe.test(email)) return res.status(400).json({ message: 'Format email tidak valid' });
+
+    const [rows] = await db.query('SELECT id, name, email, status FROM users WHERE LOWER(email)=? LIMIT 1', [email]);
+    const u = rows[0];
+    if (!u) return res.status(404).json({ message: 'Alamat email tidak terdaftar di sistem' });
+    if (u.status !== 'active') return res.status(403).json({ message: 'Akun Anda belum aktif atau dinonaktifkan' });
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashToken(rawToken);
+    await db.query('UPDATE magic_login_tokens SET used=1 WHERE user_id=? AND used=0', [u.id]);
+    await db.query(
+      "INSERT INTO magic_login_tokens (user_id, email, token_hash, expires_at) VALUES (?, ?, ?, NOW() + INTERVAL '10 minutes')",
+      [u.id, u.email, tokenHash]
+    );
+
+    const origin = String(req.body.origin || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const magicLink = `${origin}/login?magic_token=${rawToken}`;
+    const mailed = await sendMail({
+      to: u.email,
+      subject: 'Tautan Masuk Sekali Pakai SIMKOS',
+      text: `Halo ${u.name},\n\nKlik tautan berikut untuk masuk tanpa kata sandi (berlaku 10 menit dan hanya bisa dipakai sekali):\n\n${magicLink}`,
+    });
+
+    await logActivity(u.id, 'request_magic_link', 'magic_login_tokens', u.id);
+    res.json({
+      message: mailed
+        ? `Tautan masuk sekali pakai telah dikirim ke ${u.email} (berlaku 10 menit).`
+        : 'Tautan masuk sekali pakai dibuat (SMTP belum aktif). Klik tautan di bawah ini (berlaku 10 menit):',
+      dev_magic_link: mailed ? undefined : magicLink,
+    });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+});
+
+router.post('/magic-link/verify', async (req, res) => {
+  const rawToken = String(req.body.token || '').trim();
+  if (!rawToken) return res.status(400).json({ message: 'Token tautan masuk tidak valid' });
+
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const usedRes = await client.query(
+      'UPDATE magic_login_tokens SET used=1 WHERE token_hash=$1 AND used=0 AND expires_at > NOW() RETURNING *',
+      [hashToken(rawToken)]
+    );
+    const row = usedRes.rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      await recordLogin(req, null, '-', 'failed', 'Tautan masuk salah, terpakai, atau kedaluwarsa');
+      return res.status(401).json({ message: 'Tautan masuk tidak valid, sudah dipakai, atau kedaluwarsa' });
+    }
+
+    const uRes = await client.query('SELECT * FROM users WHERE id=$1 LIMIT 1', [row.user_id]);
+    const u = uRes.rows[0];
+    if (!u || u.status !== 'active') {
+      await client.query('COMMIT');
+      return res.status(403).json({ message: 'Akun tidak aktif' });
+    }
+
+    const jti = crypto.randomUUID();
+    await client.query(
+      "INSERT INTO user_sessions (jti,user_id,ip_address,device,expires_at) VALUES ($1,$2,$3,$4,NOW() + INTERVAL '7 days')",
+      [jti, u.id, getClientIp(req), getClientDevice(req)]
+    );
+    await client.query('COMMIT');
+
+    delete u.password;
+    delete u.failed_attempts;
+    delete u.locked_until;
+
+    await logActivity(u.id, 'login_magic_link', 'users', u.id);
+    await recordLogin(req, u.id, u.email, 'success', 'Masuk via tautan sekali pakai');
+    res.json({ token: sign(u, jti), user: u });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ message: e.message });
+  } finally {
+    client.release();
+  }
+});
+
+// Fitur 82 & 85: Daftar, riwayat, tautkan, dan lepaskan identitas eksternal (Google, Facebook, X)
 router.get('/external-identities', auth, async (req, res) => {
   const [rows] = await db.query(
     'SELECT id, provider, provider_user_id, provider_email, created_at FROM external_identities WHERE user_id=? ORDER BY id ASC',
+    [req.user.id]
+  );
+  res.json(rows);
+});
+
+router.get('/external-identities/history', auth, async (req, res) => {
+  const [rows] = await db.query(
+    `SELECT id, action, target_id, created_at
+     FROM activity_logs
+     WHERE user_id=? AND (action LIKE 'link_%' OR action LIKE 'unlink_%' OR action LIKE 'merge_%')
+     ORDER BY id DESC LIMIT 30`,
     [req.user.id]
   );
   res.json(rows);
@@ -536,6 +717,7 @@ router.post('/external-identities/link', auth, async (req, res) => {
       provider,
       provider_user_id: providerUserId,
       provider_email: providerEmail,
+      created_at: new Date().toISOString(),
       message: `Akun ${provider.toUpperCase()} berhasil ditautkan`,
     });
   } catch (e) {
@@ -549,8 +731,27 @@ router.post('/external-identities/link', auth, async (req, res) => {
 });
 
 router.delete('/external-identities/:id', auth, async (req, res) => {
-  await db.query('DELETE FROM external_identities WHERE id=? AND user_id=?', [req.params.id, req.user.id]);
-  res.json({ message: 'Tautan akun eksternal dilepaskan' });
+  const [rows] = await db.query(
+    'SELECT id, provider FROM external_identities WHERE id=? AND user_id=? LIMIT 1',
+    [req.params.id, req.user.id]
+  );
+  const item = rows[0];
+  if (!item) return res.status(404).json({ message: 'Tautan akun eksternal tidak ditemukan' });
+
+  const [uRows] = await db.query('SELECT has_password FROM users WHERE id=? LIMIT 1', [req.user.id]);
+  const [cntRows] = await db.query('SELECT COUNT(*)::int AS total FROM external_identities WHERE user_id=?', [req.user.id]);
+  const hasPassword = Number(uRows[0]?.has_password ?? 1) === 1;
+  const totalLinked = Number(cntRows[0]?.total || 0);
+
+  if (!hasPassword && totalLinked <= 1) {
+    return res.status(400).json({
+      message: 'Tidak dapat melepas akun sosial terakhir karena akun Anda belum memiliki kata sandi. Atur kata sandi terlebih dahulu di profil.',
+    });
+  }
+
+  await db.query('DELETE FROM external_identities WHERE id=? AND user_id=?', [item.id, req.user.id]);
+  await logActivity(req.user.id, `unlink_${item.provider}`, 'external_identities', item.id);
+  res.json({ message: `Tautan akun ${item.provider.toUpperCase()} berhasil dilepaskan` });
 });
 
 // Lupa sandi — tahap 1: minta kode OTP ke email
@@ -604,7 +805,7 @@ router.post('/reset-password', async (req, res) => {
   }
 
   const hash = await bcrypt.hash(new_password, 10);
-  await db.query('UPDATE users SET password=? WHERE LOWER(email)=?', [hash, email]);
+  await db.query('UPDATE users SET password=?, has_password=1 WHERE LOWER(email)=?', [hash, email]);
   await db.query('UPDATE password_resets SET used=1 WHERE LOWER(email)=?', [email]);
 
   const [users] = await db.query('SELECT id, name FROM users WHERE LOWER(email)=?', [email]);
@@ -679,8 +880,13 @@ router.put('/profile', auth, upload.single('photo'), async (req, res) => {
     if (new_password) {
       const pwErr = validatePassword(new_password);
       if (pwErr) return res.status(400).json({ message: pwErr });
-      if (!(await bcrypt.compare(current_password || '', u.password))) return res.status(400).json({ message: 'Sandi saat ini salah' });
+      if (Number(u.has_password ?? 1) === 1) {
+        if (!(await bcrypt.compare(current_password || '', u.password))) {
+          return res.status(400).json({ message: 'Sandi saat ini salah' });
+        }
+      }
       fields.push('password=?'); vals.push(await bcrypt.hash(new_password, 10));
+      fields.push('has_password=?'); vals.push(1);
     }
     if (req.body.two_factor_enabled !== undefined) {
       fields.push('two_factor_enabled=?');
@@ -688,7 +894,7 @@ router.put('/profile', auth, upload.single('photo'), async (req, res) => {
     }
     if (req.file) { fields.push('photo=?'); vals.push(req.file.filename); removeFile(u.photo); }
     if (fields.length) await db.query(`UPDATE users SET ${fields.join(',')} WHERE id=?`, [...vals, u.id]);
-    const [out] = await db.query('SELECT id,name,email,phone,role,status,photo,two_factor_enabled FROM users WHERE id=?', [u.id]);
+    const [out] = await db.query('SELECT id,name,email,phone,role,status,photo,two_factor_enabled,has_password FROM users WHERE id=?', [u.id]);
     res.json({ message: 'Profil berhasil diperbarui', user: out[0] });
   } catch (e) {
     res.status(500).json({ message: e.message });

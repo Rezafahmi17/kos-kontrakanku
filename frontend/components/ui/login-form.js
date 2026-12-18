@@ -345,6 +345,15 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
   const [twoFa, setTwoFa] = useState(null);
   const [twoFaCode, setTwoFaCode] = useState('');
 
+  // Konfirmasi penggabungan akun sosial dengan akun lama (Fitur 86)
+  const [mergeReq, setMergeReq] = useState(null);
+  const [mergePassword, setMergePassword] = useState('');
+
+  // Masuk tanpa kata sandi lewat tautan sekali pakai (Fitur 87)
+  const [magicMode, setMagicMode] = useState(false);
+  const [magicEmail, setMagicEmail] = useState('');
+  const [magicInfo, setMagicInfo] = useState({ message: '', dev_magic_link: '' });
+
   const cfg = ROLES[role];
 
   // Tinggi kartu mengikuti panel aktif agar transisi slide halus
@@ -359,7 +368,7 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, role, err, forgotStep, twoFa, pending, identityDoc, agreementPdf]);
+  }, [mode, role, err, forgotStep, twoFa, mergeReq, magicMode, magicInfo, pending, identityDoc, agreementPdf]);
 
   useEffect(() => {
     onRoleChange?.(role);
@@ -370,6 +379,10 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     setForgotStep(0);
     setTwoFa(null);
     setTwoFaCode('');
+    setMergeReq(null);
+    setMergePassword('');
+    setMagicMode(false);
+    setMagicInfo({ message: '', dev_magic_link: '' });
     setMode(m);
     if (typeof window !== 'undefined') window.history.replaceState(null, '', m === 'login' ? '/login' : '/register');
   };
@@ -378,6 +391,9 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     setErr('');
     setTwoFa(null);
     setTwoFaCode('');
+    setMergeReq(null);
+    setMergePassword('');
+    setMagicMode(false);
     setRole(r);
   };
 
@@ -387,13 +403,13 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     requestAnimationFrame(() => setShaking(true));
   };
 
-  const startGoogleLogin = async () => {
+  const startOAuthLogin = async (provider) => {
     setErr('');
     setBusy(true);
     try {
-      const redirectUri = `${window.location.origin}/login?oauth=google`;
+      const redirectUri = `${window.location.origin}/login?oauth=${provider}`;
       const d = await api(
-        `/auth/oauth/google/start?role=${role === 'admin' ? 'tenant' : 'customer'}&redirect_uri=${encodeURIComponent(redirectUri)}`
+        `/auth/oauth/${provider}/start?role=${role === 'admin' ? 'tenant' : 'customer'}&redirect_uri=${encodeURIComponent(redirectUri)}`
       );
       window.location.href = d.authUrl;
     } catch (e2) {
@@ -405,7 +421,38 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('oauth') !== 'google') return;
+    const oauthProvider = params.get('oauth');
+    const magicToken = params.get('magic_token');
+
+    if (magicToken) {
+      window.history.replaceState(null, '', '/login');
+      let cancelled = false;
+      setMode('login');
+      setBusy(true);
+      api('/auth/magic-link/verify', { method: 'POST', body: { token: magicToken } })
+        .then((d) => {
+          if (cancelled) return;
+          setRole(d.user?.role === 'customer' ? 'penyewa' : 'admin');
+          setSuccess({
+            title: 'Berhasil Masuk Tanpa Sandi',
+            sub: `Halo, ${d.user.name}. Mengalihkan ke ${d.user.role === 'customer' ? 'beranda' : 'dashboard'}...`,
+          });
+          setTimeout(() => {
+            login(d.token, d.user);
+            toast(`Selamat datang kembali, ${d.user.name}`);
+            router.push(d.user.role === 'customer' ? '/' : '/dashboard');
+          }, 1100);
+        })
+        .catch((e2) => {
+          if (!cancelled) fail(e2.message);
+        })
+        .finally(() => {
+          if (!cancelled) setBusy(false);
+        });
+      return () => { cancelled = true; };
+    }
+
+    if (!['google', 'facebook', 'x'].includes(oauthProvider || '')) return;
 
     const code = params.get('code') || '';
     const state = params.get('state') || '';
@@ -417,21 +464,27 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     setRole('penyewa');
     setBusy(true);
 
-    api('/auth/oauth/google/callback', {
+    api(`/auth/oauth/${oauthProvider}/callback`, {
       method: 'POST',
       body: {
         code,
         state,
         error: oauthError,
-        redirect_uri: `${window.location.origin}/login?oauth=google`,
+        redirect_uri: `${window.location.origin}/login?oauth=${oauthProvider}`,
       },
     })
       .then((d) => {
         if (cancelled) return;
+        if (d.requires_merge_verification) {
+          setMergeReq(d);
+          setMergePassword('');
+          return;
+        }
         const targetRole = d.user?.role === 'customer' ? 'penyewa' : 'admin';
         setRole(targetRole);
+        const pLabel = oauthProvider === 'x' ? 'X' : oauthProvider[0].toUpperCase() + oauthProvider.slice(1);
         setSuccess({
-          title: d.is_new_user ? 'Akun Google Terdaftar' : 'Berhasil Masuk dengan Google',
+          title: d.is_new_user ? `Akun ${pLabel} Terdaftar` : `Berhasil Masuk dengan ${pLabel}`,
           sub: `Halo, ${d.user.name}. Mengalihkan ke ${d.user.role === 'customer' ? 'beranda' : 'dashboard'}...`,
         });
         setTimeout(() => {
@@ -449,6 +502,51 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
 
     return () => { cancelled = true; };
   }, []);
+
+  const submitConfirmMerge = async (e) => {
+    e.preventDefault();
+    setErr('');
+    setBusy(true);
+    try {
+      const d = await api('/auth/oauth/confirm-merge', {
+        method: 'POST',
+        body: { merge_token: mergeReq.merge_token, password: mergePassword },
+      });
+      setMergeReq(null);
+      setMergePassword('');
+      setRole(d.user?.role === 'customer' ? 'penyewa' : 'admin');
+      setSuccess({
+        title: 'Akun Berhasil Digabungkan',
+        sub: `Halo, ${d.user.name}. Mengalihkan ke ${d.user.role === 'customer' ? 'beranda' : 'dashboard'}...`,
+      });
+      setTimeout(() => {
+        login(d.token, d.user);
+        toast(d.message || `Selamat datang, ${d.user.name}`);
+        router.push(d.user.role === 'customer' ? '/' : '/dashboard');
+      }, 1100);
+    } catch (e2) {
+      fail(e2.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitMagicRequest = async (e) => {
+    e.preventDefault();
+    setErr('');
+    setBusy(true);
+    try {
+      const d = await api('/auth/magic-link/request', {
+        method: 'POST',
+        body: { email: magicEmail, origin: window.location.origin },
+      });
+      setMagicInfo({ message: d.message, dev_magic_link: d.dev_magic_link || '' });
+    } catch (e2) {
+      fail(e2.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const openForgot = () => {
     setErr('');
@@ -658,9 +756,85 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
       {/* Panel slide masuk / daftar */}
       <div className="au-viewport" style={{ height }}>
         <div className={`au-track ${mode === 'register' ? 'at-register' : ''}`}>
-          {/* ---------- MASUK & 2FA & LUPA SANDI ---------- */}
+          {/* ---------- MASUK & 2FA & MERGE & MAGIC LINK & LUPA SANDI ---------- */}
           <section ref={loginRef} className={`au-panel ${mode === 'login' ? 'is-active' : ''}`} aria-hidden={mode !== 'login'}>
-            {twoFa ? (
+            {mergeReq ? (
+              <div className="au-forgot-view" key="merge">
+                <div className="au-head">
+                  <div className="au-head-icon"><ShieldCheck size={18} /></div>
+                  <h2>Konfirmasi Gabung Akun</h2>
+                  <p>{mergeReq.message}</p>
+                </div>
+
+                {err && mode === 'login' && (
+                  <div className="au-alert"><AlertCircle size={16} /><span>{err}</span></div>
+                )}
+
+                <form className="au-form" onSubmit={submitConfirmMerge}>
+                  <FloatField
+                    id="merge_password" label="Kata Sandi Akun Lama" icon={Lock} type="password" autoComplete="current-password"
+                    value={mergePassword} onChange={(e) => setMergePassword(e.target.value)} delay={60}
+                  />
+                  <button type="submit" className="au-submit" disabled={busy} style={{ animationDelay: '120ms' }}>
+                    {busy ? <Loader2 size={18} className="au-spin" /> : null}
+                    <span>{busy ? 'Memverifikasi...' : 'Verifikasi & Gabungkan Akun'}</span>
+                    {!busy && <ArrowRight size={18} className="au-arrow" />}
+                  </button>
+                </form>
+
+                <div className="au-forgot-actions">
+                  <button type="button" onClick={() => { setErr(''); setMergeReq(null); setMergePassword(''); }}>
+                    <ArrowLeft size={13} />
+                    <span>Batalkan Penggabungan</span>
+                  </button>
+                </div>
+              </div>
+            ) : magicMode ? (
+              <div className="au-forgot-view" key="magic">
+                <div className="au-head">
+                  <div className="au-head-icon"><Mail size={18} /></div>
+                  <h2>Masuk Tanpa Kata Sandi</h2>
+                  <p>Kami akan mengirimkan tautan masuk sekali pakai (berlaku 10 menit) ke email Anda</p>
+                </div>
+
+                {magicInfo.message && (
+                  <div className="au-note">
+                    <Mail size={15} />
+                    <div>
+                      <div>{magicInfo.message}</div>
+                      {magicInfo.dev_magic_link && (
+                        <a href={magicInfo.dev_magic_link} className="au-magic-a">
+                          Buka Tautan Masuk Sekali Pakai
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {err && mode === 'login' && (
+                  <div className="au-alert"><AlertCircle size={16} /><span>{err}</span></div>
+                )}
+
+                <form className="au-form" onSubmit={submitMagicRequest}>
+                  <FloatField
+                    id="magic_email" label="Alamat Email Terdaftar" icon={Mail} type="email" autoComplete="email"
+                    value={magicEmail} onChange={(e) => setMagicEmail(e.target.value)} delay={60}
+                  />
+                  <button type="submit" className="au-submit" disabled={busy} style={{ animationDelay: '120ms' }}>
+                    {busy ? <Loader2 size={18} className="au-spin" /> : null}
+                    <span>{busy ? 'Mengirim tautan...' : 'Kirim Tautan Masuk'}</span>
+                    {!busy && <ArrowRight size={18} className="au-arrow" />}
+                  </button>
+                </form>
+
+                <div className="au-forgot-actions">
+                  <button type="button" onClick={() => { setErr(''); setMagicMode(false); setMagicInfo({ message: '', dev_magic_link: '' }); }}>
+                    <ArrowLeft size={13} />
+                    <span>Kembali ke Masuk</span>
+                  </button>
+                </div>
+              </div>
+            ) : twoFa ? (
               <div className="au-forgot-view" key="twofa">
                 <div className="au-head">
                   <div className="au-head-icon"><KeyRound size={18} /></div>
@@ -724,7 +898,14 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
                     id="login_password" label="Kata Sandi" icon={Lock} type="password" autoComplete="current-password"
                     value={lf.password} onChange={(e) => setLf({ ...lf, password: e.target.value })} delay={120}
                   />
-                  <div className="au-forgot-row">
+                  <div className="au-forgot-row" style={{ justifyContent: 'space-between' }}>
+                    <button
+                      type="button"
+                      className="au-forgot-link"
+                      onClick={() => { setErr(''); setMagicEmail(lf.email || ''); setMagicInfo({ message: '', dev_magic_link: '' }); setMagicMode(true); }}
+                    >
+                      Masuk lewat tautan email
+                    </button>
                     <button type="button" className="au-forgot-link" onClick={openForgot}>
                       Lupa kata sandi?
                     </button>
@@ -738,21 +919,18 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
 
                 {role === 'penyewa' && (
                   <>
-                    <div className="au-divider"><span>ATAU</span></div>
-                    <button
-                      type="button"
-                      className="au-google-btn"
-                      onClick={startGoogleLogin}
-                      disabled={busy}
-                    >
-                      <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                        <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039L38.802 8.841C34.553 4.806 29.613 2.5 24 2.5C11.983 2.5 2.5 11.983 2.5 24s9.483 21.5 21.5 21.5S45.5 36.017 45.5 24c0-1.538-.135-3.022-.389-4.417z" />
-                        <path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12.5 24 12.5c3.059 0 5.842 1.154 7.961 3.039l5.839-5.841C34.553 4.806 29.613 2.5 24 2.5C16.318 2.5 9.642 6.723 6.306 14.691z" />
-                        <path fill="#4CAF50" d="M24 45.5c5.613 0 10.553-2.306 14.802-6.341l-5.839-5.841C30.842 35.846 27.059 38 24 38c-5.039 0-9.345-2.608-11.124-6.481l-6.571 4.819C9.642 41.277 16.318 45.5 24 45.5z" />
-                        <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571l5.839 5.841C44.196 35.123 45.5 29.837 45.5 24c0-1.538-.135-3.022-.389-4.417z" />
-                      </svg>
-                      <span>Masuk dengan Google</span>
-                    </button>
+                    <div className="au-divider"><span>ATAU MASUK DENGAN</span></div>
+                    <div className="au-social-grid">
+                      <button type="button" className="au-social-btn" onClick={() => startOAuthLogin('google')} disabled={busy}>
+                        <span>Google</span>
+                      </button>
+                      <button type="button" className="au-social-btn" onClick={() => startOAuthLogin('facebook')} disabled={busy}>
+                        <span>Facebook</span>
+                      </button>
+                      <button type="button" className="au-social-btn" onClick={() => startOAuthLogin('x')} disabled={busy}>
+                        <span>X</span>
+                      </button>
+                    </div>
                   </>
                 )}
 
