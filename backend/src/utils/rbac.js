@@ -48,6 +48,7 @@ const DEFAULT_ROLE_PERMS = {
 // Pemetaan path halaman frontend -> izin minimum yang dicek di sisi server
 const PAGE_PERMISSIONS = [
   { prefix: '/admin/akses', permission: 'roles.manage' },
+  { prefix: '/admin/data-induk', permission: 'tenants.manage' },
   { prefix: '/admin/tenan', permission: 'tenants.manage' },
   { prefix: '/properti-saya', permission: 'properties.manage' },
   { prefix: '/monitoring', permission: 'monitoring.view' },

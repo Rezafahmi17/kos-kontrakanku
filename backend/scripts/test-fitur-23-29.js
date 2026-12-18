@@ -203,7 +203,7 @@ async function main() {
     await client.query(`CREATE SCHEMA ${emptySchema}`);
     await client.query(`SET search_path TO ${emptySchema}`);
     const emptyMig = await runMigrations(client);
-    assert.strictEqual(emptyMig.newlyApplied.length, 4, 'Semua 4 berkas migrasi harus dijalankan pada skema kosong');
+    assert.strictEqual(emptyMig.newlyApplied.length, emptyMig.totalFiles, 'Semua berkas migrasi harus dijalankan pada skema kosong');
     const createdTbls = await client.query(
       "SELECT COUNT(*)::int AS c FROM information_schema.tables WHERE table_schema=$1 AND table_type='BASE TABLE'",
       [emptySchema]

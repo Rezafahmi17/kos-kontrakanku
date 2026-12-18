@@ -1,6 +1,6 @@
 # Kamus Data Lengkap SIMKOS (PostgreSQL / Neon)
 
-Total tabel basis data: **36 tabel** (dihasilkan langsung dari `information_schema` PostgreSQL Neon).
+Total tabel basis data: **40 tabel** (dihasilkan langsung dari `information_schema` PostgreSQL Neon).
 
 ## Tabel `access_change_requests`
 
@@ -89,6 +89,18 @@ Total tabel basis data: **36 tabel** (dihasilkan langsung dari `information_sche
 | `created_at` | TIMESTAMPTZ | NOT NULL | `now()` | Waktu pencatatan baris data dibuat | 2026-12-18T09:00:00Z |
 | `org_id` | INTEGER | NOT NULL | `1` | Kunci asing merujuk ke organisasi (multi-organisasi) | 1 |
 
+## Tabel `exchange_rates`
+
+| Kolom | Tipe Data | Boleh Kosong | Nilai Bawaan | Keterangan | Contoh Isi |
+|---|---|---|---|---|---|
+| `id` (PK) | INTEGER | NOT NULL | `nextval('exchange_rates_id_seq'::regclass)` | Kunci utama unik baris data | 1 |
+| `from_code` | VARCHAR(16) | NOT NULL | - | Kolom from_code pada tabel exchange_rates | - |
+| `to_code` | VARCHAR(16) | NOT NULL | - | Kolom to_code pada tabel exchange_rates | - |
+| `rate` | NUMERIC(18,6) | NOT NULL | - | Kolom rate pada tabel exchange_rates | - |
+| `valid_from` | DATE | NOT NULL | - | Kolom valid_from pada tabel exchange_rates | - |
+| `valid_to` | DATE | NULL | - | Kolom valid_to pada tabel exchange_rates | - |
+| `created_at` | TIMESTAMPTZ | NOT NULL | `now()` | Waktu pencatatan baris data dibuat | 2026-12-18T09:00:00Z |
+
 ## Tabel `external_identities`
 
 | Kolom | Tipe Data | Boleh Kosong | Nilai Bawaan | Keterangan | Contoh Isi |
@@ -115,6 +127,17 @@ Total tabel basis data: **36 tabel** (dihasilkan langsung dari `information_sche
 | `status` | VARCHAR(20) | NOT NULL | `'pending'::character varying` | Status aktif entitas (terjaga CHECK/FK acuan) | active / pending |
 | `decision_note` | VARCHAR(255) | NULL | - | Catatan keputusan persetujuan | Terverifikasi |
 | `decided_at` | TIMESTAMPTZ | NULL | - | Waktu keputusan persetujuan ditetapkan | 2026-12-18T10:00:00Z |
+| `created_at` | TIMESTAMPTZ | NOT NULL | `now()` | Waktu pencatatan baris data dibuat | 2026-12-18T09:00:00Z |
+
+## Tabel `locations`
+
+| Kolom | Tipe Data | Boleh Kosong | Nilai Bawaan | Keterangan | Contoh Isi |
+|---|---|---|---|---|---|
+| `id` (PK) | INTEGER | NOT NULL | `nextval('locations_id_seq'::regclass)` | Kunci utama unik baris data | 1 |
+| `code` | VARCHAR(50) | NOT NULL | - | Kode unik entitas/acuan | kos / BK2026A |
+| `name` | VARCHAR(120) | NOT NULL | - | Nama lengkap entitas | Kos Melati Indah |
+| `level_type` | VARCHAR(30) | NOT NULL | `'kota'::character varying` | Kolom level_type pada tabel locations | - |
+| `parent_id` | INTEGER | NULL | - | Kolom parent_id pada tabel locations | - |
 | `created_at` | TIMESTAMPTZ | NOT NULL | `now()` | Waktu pencatatan baris data dibuat | 2026-12-18T09:00:00Z |
 
 ## Tabel `login_history`
@@ -153,6 +176,20 @@ Total tabel basis data: **36 tabel** (dihasilkan langsung dari `information_sche
 | `used` | SMALLINT | NOT NULL | `0` | Penanda sekali pakai (0=belum, 1=sudah dipakai) | 0 |
 | `expires_at` | TIMESTAMPTZ | NOT NULL | - | Waktu kedaluwarsa token, sesi, atau hak sementara | 2026-12-25T09:00:00Z |
 | `created_at` | TIMESTAMPTZ | NOT NULL | `now()` | Waktu pencatatan baris data dibuat | 2026-12-18T09:00:00Z |
+
+## Tabel `merged_data_archives`
+
+| Kolom | Tipe Data | Boleh Kosong | Nilai Bawaan | Keterangan | Contoh Isi |
+|---|---|---|---|---|---|
+| `id` (PK) | INTEGER | NOT NULL | `nextval('merged_data_archives_id_seq'::regclass)` | Kunci utama unik baris data | 1 |
+| `entity_type` | VARCHAR(40) | NOT NULL | `'properties'::character varying` | Kolom entity_type pada tabel merged_data_archives | - |
+| `source_id` | INTEGER | NOT NULL | - | Kolom source_id pada tabel merged_data_archives | - |
+| `target_id` | INTEGER | NOT NULL | - | ID baris sasaran aktivitas audit | 12 |
+| `source_snapshot` | JSONB | NOT NULL | - | Kolom source_snapshot pada tabel merged_data_archives | - |
+| `moved_counts` | JSONB | NOT NULL | - | Kolom moved_counts pada tabel merged_data_archives | - |
+| `merged_by` | INTEGER | NULL | - | Kolom merged_by pada tabel merged_data_archives | - |
+| `note` | VARCHAR(255) | NULL | - | Catatan tambahan transaksi atau keputusan | Disetujui pemeriksa |
+| `merged_at` | TIMESTAMPTZ | NOT NULL | `now()` | Kolom merged_at pada tabel merged_data_archives | - |
 
 ## Tabel `messages`
 
@@ -267,6 +304,9 @@ Total tabel basis data: **36 tabel** (dihasilkan langsung dari `information_sche
 | `rules` | TEXT | NULL | - | Peraturan penghuni kos/kontrakan | Dilarang merokok di dalam kamar |
 | `created_at` | TIMESTAMPTZ | NOT NULL | `now()` | Waktu pencatatan baris data dibuat | 2026-12-18T09:00:00Z |
 | `org_id` | INTEGER | NOT NULL | `1` | Kunci asing merujuk ke organisasi (multi-organisasi) | 1 |
+| `deleted_at` | TIMESTAMPTZ | NULL | - | Kolom deleted_at pada tabel properties | - |
+| `deleted_by` | INTEGER | NULL | - | Kolom deleted_by pada tabel properties | - |
+| `import_code` | VARCHAR(60) | NULL | - | Kolom import_code pada tabel properties | - |
 
 ## Tabel `property_facilities`
 
@@ -283,6 +323,18 @@ Total tabel basis data: **36 tabel** (dihasilkan langsung dari `information_sche
 | `id` (PK) | INTEGER | NOT NULL | `nextval('property_photos_id_seq'::regclass)` | Kunci utama unik baris data | 1 |
 | `property_id` | INTEGER | NOT NULL | - | Kunci asing merujuk ke properti (properties.id) | 1 |
 | `path` | VARCHAR(255) | NOT NULL | - | Nama berkas foto properti | kamar-1.jpg |
+
+## Tabel `property_versions`
+
+| Kolom | Tipe Data | Boleh Kosong | Nilai Bawaan | Keterangan | Contoh Isi |
+|---|---|---|---|---|---|
+| `id` (PK) | INTEGER | NOT NULL | `nextval('property_versions_id_seq'::regclass)` | Kunci utama unik baris data | 1 |
+| `property_id` | INTEGER | NOT NULL | - | Kunci asing merujuk ke properti (properties.id) | 1 |
+| `version_no` | INTEGER | NOT NULL | - | Kolom version_no pada tabel property_versions | - |
+| `snapshot_json` | JSONB | NOT NULL | - | Kolom snapshot_json pada tabel property_versions | - |
+| `changed_by` | INTEGER | NULL | - | Kolom changed_by pada tabel property_versions | - |
+| `change_note` | VARCHAR(255) | NULL | - | Kolom change_note pada tabel property_versions | - |
+| `changed_at` | TIMESTAMPTZ | NOT NULL | `now()` | Kolom changed_at pada tabel property_versions | - |
 
 ## Tabel `ref_booking_statuses`
 

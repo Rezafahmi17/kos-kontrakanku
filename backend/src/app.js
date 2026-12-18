@@ -47,6 +47,7 @@ app.get('/api/health', async (req, res) => {
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/master', require('./routes/masterData'));
 app.use('/api', require('./routes/properties'));
 app.use('/api', require('./routes/bookings'));
 app.use('/api', require('./routes/misc'));

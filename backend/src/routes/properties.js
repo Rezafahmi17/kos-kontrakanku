@@ -15,7 +15,7 @@ const SUMMARY_SQL = `SELECT p.*, u.name tenant_name,
   FROM properties p JOIN users u ON u.id=p.tenant_id`;
 
 async function detail(id) {
-  const [rows] = await db.query(`${SUMMARY_SQL} WHERE p.id=?`, [id]);
+  const [rows] = await db.query(`${SUMMARY_SQL} WHERE p.id=? AND p.deleted_at IS NULL`, [id]);
   if (!rows.length) return null;
   const p = rows[0];
   [p.photos] = await db.query('SELECT id,path FROM property_photos WHERE property_id=? ORDER BY id', [id]);
@@ -42,7 +42,7 @@ const num = (v) => (v === '' || v === undefined || v === null || isNaN(Number(v)
 // ---------- PUBLIK (dashboard umum) ----------
 router.get('/properties', async (req, res) => {
   const { q, type, city, min, max, available } = req.query;
-  const where = ["u.status='active'"], params = [];
+  const where = ["u.status='active'", 'p.deleted_at IS NULL'], params = [];
   if (type === 'kos' || type === 'kontrakan') { where.push('p.type=?'); params.push(type); }
   if (city) { where.push('p.city ILIKE ?'); params.push(`%${city}%`); }
   if (q) { where.push('(p.name ILIKE ? OR p.address ILIKE ? OR p.city ILIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
