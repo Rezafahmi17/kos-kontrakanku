@@ -93,6 +93,7 @@ async function fetchTransactionsReport(f, roleLabel) {
        inv.subtotal_amount,
        inv.discount_amount,
        inv.total_amount,
+       fn_calculate_late_fee(inv.total_amount, inv.due_date, CURRENT_DATE) AS late_fee,
        COALESCE(p.name, 'Umum') AS property_name,
        COALESCE(p.type, 'umum') AS category,
        cu.name AS creator_name,
