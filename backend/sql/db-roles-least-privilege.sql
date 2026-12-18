@@ -47,9 +47,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE properties, property_photos, prope
   TO simkos_tenant_role;
 GRANT SELECT, UPDATE ON TABLE bookings, payments, complaints
   TO simkos_tenant_role;
-GRANT SELECT, INSERT, UPDATE ON TABLE messages, notifications, activity_logs
+GRANT SELECT, INSERT, UPDATE ON TABLE messages, notifications, activity_logs, important_documents
   TO simkos_tenant_role;
-GRANT USAGE, SELECT ON SEQUENCE properties_id_seq, property_photos_id_seq, property_facilities_id_seq, rooms_id_seq, messages_id_seq, notifications_id_seq, activity_logs_id_seq
+GRANT USAGE, SELECT ON SEQUENCE properties_id_seq, property_photos_id_seq, property_facilities_id_seq, rooms_id_seq, messages_id_seq, notifications_id_seq, activity_logs_id_seq, important_documents_id_seq
   TO simkos_tenant_role;
 
 -- 4. simkos_admin_role: hak operasional admin termasuk RBAC & audit (bukan pemilik skema, tidak bisa DROP TABLE)

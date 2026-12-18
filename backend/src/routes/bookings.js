@@ -33,41 +33,76 @@ router.post('/bookings', role('customer'), async (req, res) => {
 });
 
 router.get('/bookings', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
   if (req.user.role === 'customer') {
     const [rows] = await db.queryAsRole(
       'customer',
-      'SELECT * FROM v_owned_bookings WHERE owner_customer_id=? ORDER BY id DESC',
-      [req.user.id]
+      'SELECT * FROM v_owned_bookings WHERE org_id=? AND owner_customer_id=? ORDER BY id DESC',
+      [orgId, req.user.id]
     );
     return res.json(rows);
   }
   if (req.user.role === 'tenant') {
     const [rows] = await db.queryAsRole(
       'tenant',
-      'SELECT * FROM v_owned_bookings WHERE owner_tenant_id=? OR tenant_manager_id=? ORDER BY id DESC',
-      [req.user.id, req.user.id]
+      'SELECT * FROM v_owned_bookings WHERE org_id=? AND (owner_tenant_id=? OR tenant_manager_id=?) ORDER BY id DESC',
+      [orgId, req.user.id, req.user.id]
     );
     return res.json(rows);
   }
-  const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_owned_bookings ORDER BY id DESC');
+  const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_owned_bookings WHERE org_id=? ORDER BY id DESC', [orgId]);
   res.json(rows);
 });
 
-// Fitur 18: Daftar properti terbatas menurut kepemilikan (tenan sendiri) atau tim bawahan (atasan/manager_id)
+// Fitur 90: Akses langsung detail pesanan per ID tetap dijaga pemisahan organisasi & kepemilikan
+router.get('/bookings/:id', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const [rows] = await db.queryAsRole(
+    req.user.role,
+    'SELECT * FROM v_owned_bookings WHERE id=? AND org_id=? LIMIT 1',
+    [req.params.id, orgId]
+  );
+  const b = rows[0];
+  if (!b) return res.status(404).json({ message: 'Pesanan tidak ditemukan pada organisasi Anda' });
+  const allowed =
+    req.user.role === 'super_admin' ||
+    (req.user.role === 'customer' && b.owner_customer_id === req.user.id) ||
+    (req.user.role === 'tenant' && (b.owner_tenant_id === req.user.id || b.tenant_manager_id === req.user.id));
+  if (!allowed) return res.status(403).json({ message: 'Anda tidak memiliki akses ke pesanan ini' });
+  res.json(b);
+});
+
+// Fitur 18 & 90: Daftar properti terbatas menurut kepemilikan, tim bawahan, dan organisasi
 router.get('/team/properties', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
   if (req.user.role === 'super_admin') {
-    const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_team_properties ORDER BY id DESC');
+    const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_team_properties WHERE org_id=? ORDER BY id DESC', [orgId]);
     return res.json(rows);
   }
   if (req.user.role === 'tenant') {
     const [rows] = await db.queryAsRole(
       'tenant',
-      'SELECT * FROM v_team_properties WHERE tenant_id=? OR manager_id=? ORDER BY id DESC',
-      [req.user.id, req.user.id]
+      'SELECT * FROM v_team_properties WHERE org_id=? AND (tenant_id=? OR manager_id=?) ORDER BY id DESC',
+      [orgId, req.user.id, req.user.id]
     );
     return res.json(rows);
   }
   return res.status(403).json({ message: 'Hanya pengelola atau atasan unit yang dapat melihat properti tim' });
+});
+
+router.get('/team/properties/:id', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const [rows] = await db.queryAsRole(
+    req.user.role,
+    'SELECT * FROM v_team_properties WHERE id=? AND org_id=? LIMIT 1',
+    [req.params.id, orgId]
+  );
+  if (!rows.length) return res.status(404).json({ message: 'Properti tidak ditemukan pada organisasi Anda' });
+  const p = rows[0];
+  if (req.user.role === 'tenant' && p.tenant_id !== req.user.id && p.manager_id !== req.user.id) {
+    return res.status(403).json({ message: 'Properti di luar kepemilikan atau tim Anda' });
+  }
+  res.json(p);
 });
 
 // Konfirmasi (tenan) atau pembatalan (customer)
@@ -90,7 +125,11 @@ router.put('/bookings/:id/status', async (req, res) => {
       if (r[0].status !== 'available') return res.status(409).json({ message: 'Kamar sudah terisi pemesanan lain' });
     }
   }
-  await db.query('UPDATE bookings SET status=? WHERE id=?', [status, b.id]);
+  if (status === 'approved') {
+    await db.query('UPDATE bookings SET status=?, approved_by=? WHERE id=?', [status, req.user.id, b.id]);
+  } else {
+    await db.query('UPDATE bookings SET status=? WHERE id=?', [status, b.id]);
+  }
   await logActivity(req.user.id, `booking_${status}`, 'bookings', b.id);
   if (status === 'approved') {
     await db.query("UPDATE rooms SET status='occupied' WHERE id=?", [b.room_id]);
@@ -133,23 +172,24 @@ router.post('/bookings/:id/payments', role('customer'), upload.single('proof'), 
 });
 
 router.get('/payments', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
   if (req.user.role === 'customer') {
     const [rows] = await db.queryAsRole(
       'customer',
-      'SELECT * FROM v_owned_payments WHERE owner_customer_id=? ORDER BY id DESC',
-      [req.user.id]
+      'SELECT * FROM v_owned_payments WHERE org_id=? AND owner_customer_id=? ORDER BY id DESC',
+      [orgId, req.user.id]
     );
     return res.json(rows);
   }
   if (req.user.role === 'tenant') {
     const [rows] = await db.queryAsRole(
       'tenant',
-      'SELECT * FROM v_owned_payments WHERE owner_tenant_id=? OR tenant_manager_id=? ORDER BY id DESC',
-      [req.user.id, req.user.id]
+      'SELECT * FROM v_owned_payments WHERE org_id=? AND (owner_tenant_id=? OR tenant_manager_id=?) ORDER BY id DESC',
+      [orgId, req.user.id, req.user.id]
     );
     return res.json(rows);
   }
-  const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_owned_payments ORDER BY id DESC');
+  const [rows] = await db.queryAsRole('super_admin', 'SELECT * FROM v_owned_payments WHERE org_id=? ORDER BY id DESC', [orgId]);
   res.json(rows);
 });
 
@@ -162,6 +202,72 @@ router.put('/payments/:id/status', role('tenant'), async (req, res) => {
   await logActivity(req.user.id, `payment_${status}`, 'payments', req.params.id);
   await notify(rows[0].customer_id, status === 'paid' ? 'Pembayaran diterima' : 'Pembayaran ditolak', `${rows[0].code} - ${rows[0].room_name}`, '/transaksi');
   res.json({ message: status === 'paid' ? 'Pembayaran dikonfirmasi' : 'Pembayaran ditolak' });
+});
+
+// --- FITUR 92: Dokumen penting dengan pemisahan tugas (pembuat tidak boleh menyetujui) ---
+router.get('/documents', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const [rows] = await db.queryAsRole(
+    req.user.role === 'super_admin' ? 'super_admin' : 'tenant',
+    `SELECT d.*, cu.name creator_name, au.name approver_name
+     FROM important_documents d
+     JOIN users cu ON cu.id = d.created_by
+     LEFT JOIN users au ON au.id = d.approved_by
+     WHERE d.org_id=?
+     ORDER BY d.id DESC LIMIT 100`,
+    [orgId]
+  );
+  res.json(rows);
+});
+
+router.post('/documents', async (req, res) => {
+  if (req.user.role === 'customer') {
+    return res.status(403).json({ message: 'Hanya pengelola atau admin yang dapat membuat dokumen penting' });
+  }
+  const orgId = Number(req.user.org_id || 1);
+  const title = String(req.body.title || '').trim();
+  const docType = String(req.body.doc_type || 'kontrak_sewa').trim().slice(0, 50);
+  const amount = Number(req.body.amount || 0);
+  if (!title) return res.status(400).json({ message: 'Judul dokumen wajib diisi' });
+  const docNumber = `DOC-${Date.now().toString(36).toUpperCase()}`;
+  const [ins] = await db.queryAsRole(
+    req.user.role === 'super_admin' ? 'super_admin' : 'tenant',
+    'INSERT INTO important_documents (org_id, doc_number, title, doc_type, amount, created_by) VALUES (?,?,?,?,?,?)',
+    [orgId, docNumber, title, docType, amount, req.user.id]
+  );
+  await logActivity(req.user.id, 'create_document', 'important_documents', ins.insertId);
+  res.status(201).json({ id: ins.insertId, doc_number: docNumber, title, status: 'pending' });
+});
+
+router.put('/documents/:id/approve', async (req, res) => {
+  if (req.user.role === 'customer') {
+    return res.status(403).json({ message: 'Anda tidak memiliki izin menyetujui dokumen penting' });
+  }
+  const orgId = Number(req.user.org_id || 1);
+  const decision = req.body.decision === 'rejected' ? 'rejected' : 'approved';
+  const note = String(req.body.note || '').trim().slice(0, 255) || null;
+  const dbRole = req.user.role === 'super_admin' ? 'super_admin' : 'tenant';
+
+  const [rows] = await db.queryAsRole(dbRole, 'SELECT * FROM important_documents WHERE id=? AND org_id=? LIMIT 1', [
+    req.params.id,
+    orgId,
+  ]);
+  const doc = rows[0];
+  if (!doc) return res.status(404).json({ message: 'Dokumen tidak ditemukan pada organisasi Anda' });
+  if (doc.status !== 'pending') return res.status(400).json({ message: 'Dokumen sudah diputuskan sebelumnya' });
+  if (Number(doc.created_by) === Number(req.user.id)) {
+    return res.status(403).json({
+      message: 'Pemisahan tugas: pembuat dokumen tidak boleh menyetujui dokumen yang sama.',
+    });
+  }
+
+  await db.queryAsRole(
+    dbRole,
+    'UPDATE important_documents SET status=?, approved_by=?, decision_note=?, decided_at=NOW() WHERE id=?',
+    [decision, req.user.id, note, doc.id]
+  );
+  await logActivity(req.user.id, `document_${decision}`, 'important_documents', doc.id);
+  res.json({ message: decision === 'approved' ? 'Dokumen berhasil disetujui' : 'Dokumen ditolak' });
 });
 
 module.exports = router;

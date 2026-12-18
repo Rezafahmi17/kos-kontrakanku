@@ -68,6 +68,12 @@ function getRequiredPermissionForPath(pathname) {
 }
 
 async function seedRbac() {
+  await db.rawQuery(
+    "INSERT INTO organizations (id, code, name) VALUES (1, 'simkos-default', 'SIMKOS Utama') ON CONFLICT (id) DO NOTHING"
+  );
+  await db.rawQuery(
+    "SELECT setval(pg_get_serial_sequence('organizations', 'id'), GREATEST((SELECT COALESCE(MAX(id), 1) FROM organizations), 1))"
+  );
   for (const r of DEFAULT_ROLES) {
     await db.rawQuery(
       'INSERT INTO roles (code, name, description) VALUES ($1, $2, $3) ON CONFLICT (code) DO NOTHING',
@@ -112,21 +118,36 @@ async function assignRoleByCode(userId, roleCode, client = null) {
 }
 
 async function getUserRbac(userId) {
+  // Fitur 21: Bersihkan dan catat hak sementara yang telah melewati expires_at secara otomatis
+  const expired = await db.rawQuery(
+    `DELETE FROM user_roles
+     WHERE user_id = $1 AND expires_at IS NOT NULL AND expires_at <= NOW()
+     RETURNING role_id, expires_at`,
+    [userId]
+  );
+  for (const ex of expired.rows) {
+    await db.rawQuery(
+      `INSERT INTO role_grant_logs (user_id, role_id, actor_id, action, expires_at, note)
+       VALUES ($1, $2, NULL, 'expire', $3, 'Hak sementara berakhir otomatis')`,
+      [userId, ex.role_id, ex.expires_at]
+    ).catch(() => {});
+  }
+
   const rolesRes = await db.rawQuery(
-    `SELECT r.id, r.code, r.name, r.parent_role_id
+    `SELECT r.id, r.code, r.name, r.parent_role_id, ur.expires_at
      FROM user_roles ur
      JOIN roles r ON r.id = ur.role_id
-     WHERE ur.user_id = $1
+     WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
      ORDER BY r.id ASC`,
     [userId]
   );
-  // Fitur 17: CTE rekursif menelusuri peran anak di bawah peran induk agar izin terwarisi tanpa duplikasi
+  // Fitur 17 & 21: CTE rekursif hanya menelusuri peran yang masih aktif (belum kedaluwarsa)
   const permsRes = await db.rawQuery(
     `WITH RECURSIVE role_tree AS (
        SELECT r.id, r.code, r.parent_role_id
        FROM user_roles ur
        JOIN roles r ON r.id = ur.role_id
-       WHERE ur.user_id = $1
+       WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
        UNION
        SELECT child.id, child.code, child.parent_role_id
        FROM roles child
