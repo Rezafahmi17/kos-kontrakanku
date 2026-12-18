@@ -11,6 +11,45 @@ const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 5;
 
+const hashToken = (token) => crypto.createHash('sha256').update(String(token || '')).digest('hex');
+
+function getClientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  const raw = (Array.isArray(fwd) ? fwd[0] : String(fwd || '').split(',')[0]).trim() || req.ip || req.socket?.remoteAddress || '-';
+  return raw.replace(/^::ffff:/, '').slice(0, 64);
+}
+
+function getClientDevice(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  if (!ua) return 'Perangkat tidak dikenal';
+  let os = 'Lainnya';
+  if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iOS/i.test(ua)) os = 'iOS';
+  else if (/Mac OS/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua)) browser = 'Safari';
+  else if (/node|fetch/i.test(ua)) browser = 'API Client';
+
+  return `${browser} · ${os}`.slice(0, 255);
+}
+
+async function recordLogin(req, userId, email, result, reason) {
+  try {
+    await db.query(
+      'INSERT INTO login_history (user_id,email,ip_address,device,result,reason) VALUES (?,?,?,?,?,?)',
+      [userId || null, email || '-', getClientIp(req), getClientDevice(req), result, reason || null]
+    );
+  } catch (e) {
+    console.error('recordLogin error', e.message);
+  }
+}
+
 // Daftar akun (customer langsung aktif, tenan wajib unggah identitas + surat perjanjian PDF & menunggu konfirmasi Super Admin)
 router.post(
   '/register',
@@ -91,6 +130,7 @@ router.post('/login', async (req, res) => {
     const u = rows[0];
 
     if (!u) {
+      await recordLogin(req, null, email, 'failed', 'Email tidak terdaftar');
       return res.status(401).json({ message: 'Email atau sandi salah' });
     }
 
@@ -101,6 +141,7 @@ router.post('/login', async (req, res) => {
       if (unlockTime > now) {
         const sisaDetik = Math.max(1, Math.ceil((unlockTime - now) / 1000));
         const teksWaktu = sisaDetik >= 60 ? `${Math.ceil(sisaDetik / 60)} menit` : `${sisaDetik} detik`;
+        await recordLogin(req, u.id, u.email, 'failed', 'Akun terkunci sementara');
         return res.status(423).json({
           message: `Akun dikunci sementara karena ${MAX_FAILED_ATTEMPTS} kali gagal masuk. Coba lagi dalam ${teksWaktu}.`,
         });
@@ -120,11 +161,13 @@ router.post('/login', async (req, res) => {
           [attempts, u.id]
         );
         await logActivity(u.id, 'login_locked', 'users', u.id);
+        await recordLogin(req, u.id, u.email, 'failed', 'Dikunci 5 kali gagal masuk');
         return res.status(423).json({
           message: `Akun dikunci sementara selama ${LOCK_MINUTES} menit karena ${MAX_FAILED_ATTEMPTS} kali percobaan masuk gagal.`,
         });
       }
       await db.query('UPDATE users SET failed_attempts=? WHERE id=?', [attempts, u.id]);
+      await recordLogin(req, u.id, u.email, 'failed', `Kata sandi salah (ke-${attempts})`);
       return res.status(401).json({ message: 'Email atau sandi salah' });
     }
 
@@ -132,14 +175,24 @@ router.post('/login', async (req, res) => {
       await db.query('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?', [u.id]);
     }
 
-    if (u.status === 'pending') return res.status(403).json({ message: 'Akun tenan Anda masih menunggu konfirmasi Super Admin' });
-    if (u.status === 'rejected') return res.status(403).json({ message: 'Pendaftaran akun Anda ditolak' });
-    if (u.status === 'suspended') return res.status(403).json({ message: 'Akun Anda dinonaktifkan' });
+    if (u.status === 'pending') {
+      await recordLogin(req, u.id, u.email, 'failed', 'Menunggu konfirmasi Super Admin');
+      return res.status(403).json({ message: 'Akun tenan Anda masih menunggu konfirmasi Super Admin' });
+    }
+    if (u.status === 'rejected') {
+      await recordLogin(req, u.id, u.email, 'failed', 'Pendaftaran akun ditolak');
+      return res.status(403).json({ message: 'Pendaftaran akun Anda ditolak' });
+    }
+    if (u.status === 'suspended') {
+      await recordLogin(req, u.id, u.email, 'failed', 'Akun dinonaktifkan');
+      return res.status(403).json({ message: 'Akun Anda dinonaktifkan' });
+    }
 
     delete u.password;
     delete u.failed_attempts;
     delete u.locked_until;
     await logActivity(u.id, 'login', 'users', u.id);
+    await recordLogin(req, u.id, u.email, 'success', 'Berhasil masuk');
     res.json({ token: sign(u), user: u });
   } catch (e) {
     res.status(500).json({ message: e.message });
@@ -155,10 +208,11 @@ router.post('/forgot-password', async (req, res) => {
   if (!u) return res.status(404).json({ message: 'Alamat email tidak terdaftar di sistem' });
 
   const otp = String(crypto.randomInt(100000, 1000000));
+  const tokenHash = hashToken(otp);
   await db.query('DELETE FROM password_resets WHERE email=?', [u.email]);
   await db.query(
     "INSERT INTO password_resets (email, token, expires_at) VALUES (?, ?, NOW() + INTERVAL '15 minutes')",
-    [u.email, otp]
+    [u.email, tokenHash]
   );
 
   const mailed = await sendMail({
@@ -186,9 +240,10 @@ router.post('/reset-password', async (req, res) => {
   const pwErr = validatePassword(new_password);
   if (pwErr) return res.status(400).json({ message: pwErr });
 
+  const tokenHash = hashToken(otp);
   const [resets] = await db.query(
     'SELECT * FROM password_resets WHERE LOWER(email)=? AND token=? AND used=0 AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
-    [email, otp]
+    [email, tokenHash]
   );
   if (!resets.length) {
     return res.status(400).json({ message: 'Kode verifikasi salah atau sudah kedaluwarsa' });
@@ -212,6 +267,25 @@ router.post('/reset-password', async (req, res) => {
 });
 
 router.get('/me', auth, (req, res) => res.json({ user: req.user }));
+
+// Riwayat masuk: pengguna melihat akun sendiri, Super Admin bisa melihat semua pengguna
+router.get('/login-history', auth, async (req, res) => {
+  if (req.query.all === '1' && req.user.role === 'super_admin') {
+    const [rows] = await db.query(
+      `SELECT lh.*, u.name user_name, u.role user_role
+       FROM login_history lh LEFT JOIN users u ON u.id=lh.user_id
+       ORDER BY lh.id DESC LIMIT 100`
+    );
+    return res.json(rows);
+  }
+  const [rows] = await db.query(
+    `SELECT * FROM login_history
+     WHERE user_id=? OR LOWER(email)=LOWER(?)
+     ORDER BY id DESC LIMIT 50`,
+    [req.user.id, req.user.email]
+  );
+  res.json(rows);
+});
 
 // Profil: edit foto, email, sandi
 router.put('/profile', auth, upload.single('photo'), async (req, res) => {

@@ -1,10 +1,11 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Avatar } from '@/components/Navbar';
+import Badge from '@/components/Badge';
 import { api, toForm } from '@/lib/api';
-import { PASSWORD_POLICY_TEXT, validatePassword } from '@/lib/format';
+import { PASSWORD_POLICY_TEXT, validatePassword, waktu } from '@/lib/format';
 import { useApp } from '@/components/Providers';
-import { Save, Camera, Lock, User, Mail, Phone } from 'lucide-react';
+import { Save, Camera, Lock, History } from 'lucide-react';
 
 export default function Profil() {
   const { user, setUser, toast } = useApp();
@@ -18,7 +19,18 @@ export default function Profil() {
   const [photo, setPhoto] = useState(null);
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
+
+  const [history, setHistory] = useState(null);
+  const [scope, setScope] = useState('mine');
+
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  useEffect(() => {
+    const qs = scope === 'all' && user.role === 'super_admin' ? '?all=1' : '';
+    api(`/auth/login-history${qs}`)
+      .then((d) => setHistory(Array.isArray(d) ? d : []))
+      .catch(() => setHistory([]));
+  }, [scope, user.role]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -50,10 +62,10 @@ export default function Profil() {
     <>
       <div className="mb">
         <h1>Pengaturan Profil Akun</h1>
-        <p className="muted small">Perbarui data kontak, foto avatar, serta keamanan kata sandi Anda</p>
+        <p className="muted small">Perbarui data kontak, foto avatar, keamanan kata sandi, dan pantau riwayat masuk</p>
       </div>
 
-      <form className="card" style={{ maxWidth: 680 }} onSubmit={submit}>
+      <form className="card mb" style={{ maxWidth: 680 }} onSubmit={submit}>
         <div className="row gap-s mb-lg" style={{ alignItems: 'center' }}>
           {preview ? (
             <img src={preview} className="avatar lg" alt="" />
@@ -74,7 +86,7 @@ export default function Profil() {
                 setPreview(x ? URL.createObjectURL(x) : null);
               }}
             />
-            <div className="xs muted mt-sm">Format JPG, PNG, atau WEBP. Maksimal 5 MB.</div>
+            <div className="xs muted mt-sm">Format JPG, PNG, atau WEBP. Maksimal 4 MB.</div>
           </div>
         </div>
 
@@ -130,6 +142,63 @@ export default function Profil() {
           </button>
         </div>
       </form>
+
+      <div className="card">
+        <div className="row between wrap mb">
+          <div className="row gap-s">
+            <History size={18} className="muted" />
+            <div>
+              <h3>Riwayat Masuk Akun</h3>
+              <p className="muted xs">Catatan waktu, alamat jaringan (IP), perangkat, dan status setiap percobaan masuk</p>
+            </div>
+          </div>
+          {user.role === 'super_admin' && (
+            <div className="tabs" style={{ marginBottom: 0 }}>
+              <button type="button" className={scope === 'mine' ? 'on' : ''} onClick={() => setScope('mine')}>
+                Akun Saya
+              </button>
+              <button type="button" className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>
+                Semua Pengguna
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                {scope === 'all' && <th>Pengguna / Email</th>}
+                <th>Alamat Jaringan (IP)</th>
+                <th>Perangkat</th>
+                <th>Hasil</th>
+                <th>Keterangan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(history || []).map((h) => (
+                <tr key={h.id}>
+                  <td className="small">{waktu(h.created_at)}</td>
+                  {scope === 'all' && (
+                    <td className="small">
+                      <b>{h.user_name || '-'}</b>
+                      <div className="muted xs">{h.email}</div>
+                    </td>
+                  )}
+                  <td className="small"><code>{h.ip_address || '-'}</code></td>
+                  <td className="small">{h.device || '-'}</td>
+                  <td><Badge s={h.result} /></td>
+                  <td className="small muted">{h.reason || '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {history && history.length === 0 && (
+            <div className="empty">Belum ada riwayat masuk yang tercatat.</div>
+          )}
+        </div>
+      </div>
     </>
   );
 }

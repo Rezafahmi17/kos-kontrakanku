@@ -19,12 +19,24 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS password_resets (
   id SERIAL PRIMARY KEY,
   email VARCHAR(150) NOT NULL,
-  token VARCHAR(10) NOT NULL,
+  token VARCHAR(128) NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   used SMALLINT NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_reset_email ON password_resets (email);
+
+CREATE TABLE IF NOT EXISTS login_history (
+  id SERIAL PRIMARY KEY,
+  user_id INT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email VARCHAR(150) NOT NULL,
+  ip_address VARCHAR(64) NULL,
+  device VARCHAR(255) NULL,
+  result VARCHAR(20) NOT NULL CHECK (result IN ('success', 'failed')),
+  reason VARCHAR(150) NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_login_history_user ON login_history (user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS properties (
   id SERIAL PRIMARY KEY,

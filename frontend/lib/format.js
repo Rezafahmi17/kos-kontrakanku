@@ -22,6 +22,7 @@ export const STATUS = {
   paid: ['Lunas', 'ok'], active: ['Aktif', 'ok'], suspended: ['Nonaktif', 'bad'],
   open: ['Baru', 'warn'], in_progress: ['Diproses', 'info'], resolved: ['Selesai', 'ok'],
   available: ['Kosong', 'ok'], occupied: ['Disewa', 'bad'],
+  success: ['Berhasil', 'ok'], failed: ['Gagal', 'bad'],
 };
 
 const COMMON_PASSWORDS = new Set([
