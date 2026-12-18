@@ -25,14 +25,16 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM simkos_public_role, simkos_cus
 
 GRANT USAGE ON SCHEMA public TO simkos_public_role, simkos_customer_role, simkos_tenant_role, simkos_admin_role;
 
--- 1. simkos_public_role: hanya boleh membaca katalog publik (tanpa tulis dan tanpa akses tabel akun/peran/transaksi)
-GRANT SELECT ON TABLE properties, property_photos, property_facilities, rooms, reviews, v_team_properties
+-- 1. simkos_public_role: hanya boleh membaca katalog publik & tabel acuan
+GRANT SELECT ON TABLE properties, property_photos, property_facilities, rooms, reviews, v_team_properties,
+  ref_property_types, ref_room_statuses, ref_booking_statuses, ref_payment_methods
   TO simkos_public_role;
 
--- 2. simkos_customer_role: baca katalog + view milik sendiri, tulis pemesanan/pembayaran/pengaduan/pesan/ulasan;
+-- 2. simkos_customer_role: baca katalog + tabel acuan + view milik sendiri, tulis pemesanan/pembayaran/pengaduan/pesan/ulasan;
 --    DITOLAK menulis ke tabel properties, rooms, roles, permissions, role_permissions, user_roles, account_status_logs
 GRANT SELECT ON TABLE properties, property_photos, property_facilities, rooms, users,
-  v_owned_bookings, v_owned_payments, v_team_properties
+  v_owned_bookings, v_owned_payments, v_team_properties,
+  ref_property_types, ref_room_statuses, ref_booking_statuses, ref_payment_methods
   TO simkos_customer_role;
 GRANT SELECT, INSERT, UPDATE ON TABLE bookings, payments, complaints, messages, reviews, notifications
   TO simkos_customer_role;
@@ -41,7 +43,8 @@ GRANT USAGE, SELECT ON SEQUENCE bookings_id_seq, payments_id_seq, complaints_id_
 
 -- 3. simkos_tenant_role: kelola properti & kamar, konfirmasi pesanan/pembayaran/pengaduan;
 --    DITOLAK mengubah tabel roles, permissions, role_permissions, user_roles, account_status_logs
-GRANT SELECT ON TABLE users, v_owned_bookings, v_owned_payments, v_team_properties
+GRANT SELECT ON TABLE users, v_owned_bookings, v_owned_payments, v_team_properties,
+  ref_property_types, ref_room_statuses, ref_booking_statuses, ref_payment_methods
   TO simkos_tenant_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE properties, property_photos, property_facilities, rooms
   TO simkos_tenant_role;

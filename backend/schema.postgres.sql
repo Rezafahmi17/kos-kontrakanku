@@ -7,6 +7,30 @@ CREATE TABLE IF NOT EXISTS organizations (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS ref_property_types (
+  code VARCHAR(20) PRIMARY KEY,
+  name VARCHAR(60) NOT NULL,
+  description VARCHAR(150) NULL
+);
+
+CREATE TABLE IF NOT EXISTS ref_room_statuses (
+  code VARCHAR(20) PRIMARY KEY,
+  name VARCHAR(60) NOT NULL,
+  description VARCHAR(150) NULL
+);
+
+CREATE TABLE IF NOT EXISTS ref_booking_statuses (
+  code VARCHAR(20) PRIMARY KEY,
+  name VARCHAR(60) NOT NULL,
+  description VARCHAR(150) NULL
+);
+
+CREATE TABLE IF NOT EXISTS ref_payment_methods (
+  code VARCHAR(50) PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  description VARCHAR(150) NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
   org_id INT NOT NULL DEFAULT 1 REFERENCES organizations(id) ON DELETE RESTRICT,
