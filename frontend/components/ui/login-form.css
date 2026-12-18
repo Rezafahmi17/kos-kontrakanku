@@ -476,6 +476,12 @@
   justify-content: flex-end;
   margin-top: -10px;
 }
+.au-pw-hint {
+  margin: -14px 0 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: #94a3b8;
+}
 .au-forgot-link {
   border: 0;
   background: none;

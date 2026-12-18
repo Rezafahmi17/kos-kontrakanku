@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS users (
   photo VARCHAR(255) NULL,
   identity_doc VARCHAR(255) NULL,
   agreement_pdf VARCHAR(255) NULL,
+  failed_attempts INT NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

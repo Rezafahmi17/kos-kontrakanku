@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Avatar } from '@/components/Navbar';
 import { api, toForm } from '@/lib/api';
+import { PASSWORD_POLICY_TEXT, validatePassword } from '@/lib/format';
 import { useApp } from '@/components/Providers';
 import { Save, Camera, Lock, User, Mail, Phone } from 'lucide-react';
 
@@ -21,6 +22,13 @@ export default function Profil() {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (f.new_password) {
+      const pwErr = validatePassword(f.new_password);
+      if (pwErr) {
+        toast(pwErr, 'bad');
+        return;
+      }
+    }
     setBusy(true);
     try {
       const d = await api('/auth/profile', {
@@ -105,11 +113,12 @@ export default function Profil() {
               <label>Kata Sandi Baru</label>
               <input
                 type="password"
-                minLength={6}
-                placeholder="Minimal 6 karakter"
+                minLength={8}
+                placeholder="Min. 8 karakter, huruf & angka"
                 value={f.new_password}
                 onChange={set('new_password')}
               />
+              <div className="xs muted mt-sm">{PASSWORD_POLICY_TEXT}</div>
             </div>
           </div>
         </div>

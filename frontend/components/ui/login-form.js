@@ -8,6 +8,7 @@ import {
   KeyRound, IdCard, FileText, Upload, X, CheckCircle2,
 } from 'lucide-react';
 import { api, toForm } from '@/lib/api';
+import { PASSWORD_POLICY_TEXT, validatePassword } from '@/lib/format';
 import { useApp } from '@/components/Providers';
 import BrandLogo from '@/components/BrandLogo';
 
@@ -453,6 +454,8 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
   const submitResetPassword = async (e) => {
     e.preventDefault();
     setErr('');
+    const pwErr = validatePassword(fp.new_password);
+    if (pwErr) return fail(pwErr);
     if (fp.new_password !== fp.confirm_password) {
       return fail('Konfirmasi kata sandi tidak cocok');
     }
@@ -482,6 +485,8 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
   const submitRegister = async (e) => {
     e.preventDefault();
     setErr('');
+    const pwErr = validatePassword(rf.password);
+    if (pwErr) return fail(pwErr);
     if (role === 'admin') {
       if (!identityDoc) return fail('Silakan unggah foto/scan kartu identitas terlebih dahulu');
       if (!agreementPdf) return fail('Silakan unggah surat perjanjian berformat PDF terlebih dahulu');
@@ -638,15 +643,16 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
                       value={fp.otp} onChange={(e) => setFp({ ...fp, otp: e.target.value.replace(/\D/g, '') })} delay={60}
                     />
                     <FloatField
-                      id="fp_new_pass" label="Kata Sandi Baru (min. 6 karakter)" icon={Lock} type="password"
-                      autoComplete="new-password" minLength={6}
+                      id="fp_new_pass" label="Kata Sandi Baru (min. 8 karakter)" icon={Lock} type="password"
+                      autoComplete="new-password" minLength={8}
                       value={fp.new_password} onChange={(e) => setFp({ ...fp, new_password: e.target.value })} delay={120}
                     />
                     <FloatField
                       id="fp_confirm_pass" label="Ulangi Kata Sandi Baru" icon={Lock} type="password"
-                      autoComplete="new-password" minLength={6}
+                      autoComplete="new-password" minLength={8}
                       value={fp.confirm_password} onChange={(e) => setFp({ ...fp, confirm_password: e.target.value })} delay={170}
                     />
+                    <p className="au-pw-hint">{PASSWORD_POLICY_TEXT}</p>
                     <button type="submit" className="au-submit" disabled={busy} style={{ animationDelay: '220ms' }}>
                       {busy ? <Loader2 size={18} className="au-spin" /> : null}
                       <span>{busy ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}</span>
@@ -726,10 +732,11 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
                     value={rf.phone} onChange={(e) => setRf({ ...rf, phone: e.target.value })} delay={140}
                   />
                   <FloatField
-                    id="reg_password" label="Kata Sandi (min. 6 karakter)" icon={Lock} type="password"
-                    autoComplete="new-password" minLength={6}
+                    id="reg_password" label="Kata Sandi (min. 8 karakter)" icon={Lock} type="password"
+                    autoComplete="new-password" minLength={8}
                     value={rf.password} onChange={(e) => setRf({ ...rf, password: e.target.value })} delay={180}
                   />
+                  <p className="au-pw-hint">{PASSWORD_POLICY_TEXT}</p>
 
                   {role === 'admin' && (
                     <div className="au-docs-grid">
