@@ -9,6 +9,22 @@ const { localDir } = require('./middleware/upload');
 const { logStructuredError } = require('./utils/securityAudit');
 
 const app = express();
+app.disable('x-powered-by');
+
+// Fitur 141 & 145: Header keamanan HTTP & Content-Security-Policy (CSP)
+app.use((req, res, next) => {
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+  );
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
+
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -24,6 +40,8 @@ app.get('/uploads/:filename', async (req, res) => {
     );
     if (result.rows.length) {
       res.setHeader('Content-Type', result.rows[0].mime_type);
+      res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       return res.send(result.rows[0].data);
     }
@@ -54,6 +72,7 @@ app.use('/api/reports', require('./routes/reports'));
 app.use('/api/audit', require('./routes/audit'));
 app.use('/api/db-logic', require('./routes/dbLogic'));
 app.use('/api/ai', require('./routes/ai'));
+app.use('/api/security', require('./routes/security'));
 app.use('/api', require('./routes/integrations'));
 app.use('/api', require('./routes/properties'));
 app.use('/api', require('./routes/bookings'));
