@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, getApiBase, getToken } from '@/lib/api';
 import { useApp } from '@/components/Providers';
 import { rupiah, tanggal } from '@/lib/format';
-import { BarChart3, Download, Printer, RefreshCw, TrendingUp, Filter } from 'lucide-react';
+import { BarChart3, Download, Printer, RefreshCw, TrendingUp, Filter, Bookmark, Trash2, Mail, Play } from 'lucide-react';
 
 function InteractiveBarChart({ data }) {
   const [hoverIdx, setHoverIdx] = useState(null);
@@ -81,6 +81,10 @@ export default function LaporanPage() {
   const [ranking, setRanking] = useState([]);
   const [crosstab, setCrosstab] = useState({ periods: [], rows: [], period_totals: {}, grand_total: 0 });
   const [summaries, setSummaries] = useState({ rows: [], elapsed_ms: 0 });
+  const [favorites, setFavorites] = useState([]);
+  const [favName, setFavName] = useState('');
+  const [schedData, setSchedData] = useState({ schedules: [], outbox: [], recipients: [] });
+  const [schedForm, setSchedForm] = useState({ name: '', frequency: 'monthly', recipient_user_id: '' });
 
   const today = new Date().toISOString().slice(0, 10);
   const [cmpForm, setCmpForm] = useState({
@@ -105,18 +109,25 @@ export default function LaporanPage() {
       if (filters.from) chartSp.set('from_ym', filters.from.slice(0, 7));
       if (filters.to) chartSp.set('to_ym', filters.to.slice(0, 7));
       const chartQs = chartSp.toString() ? `?${chartSp.toString()}` : '';
-      const [dv, tx, rk, ct, sm] = await Promise.all([
+      const [dv, tx, rk, ct, sm, favs, sc] = await Promise.all([
         api(`/reports/dashboard-views${chartQs}`),
         api(`/reports/transactions?${qs}`),
         api(`/reports/ranking?${qs}`),
         api('/reports/crosstab'),
         api('/reports/summaries'),
+        api('/reports/favorites'),
+        api('/reports/schedules').catch(() => ({ schedules: [], outbox: [], recipients: [] })),
       ]);
       setDashViews(dv);
       setTxReport(tx);
       setRanking(rk);
       setCrosstab(ct);
       setSummaries(sm);
+      setFavorites(favs || []);
+      setSchedData(sc || { schedules: [], outbox: [], recipients: [] });
+      if (sc?.recipients?.length && !schedForm.recipient_user_id) {
+        setSchedForm((prev) => ({ ...prev, recipient_user_id: String(sc.recipients[0].id) }));
+      }
     } catch (e) {
       toast(e.message, 'bad');
     }
@@ -166,6 +177,101 @@ export default function LaporanPage() {
       URL.revokeObjectURL(url);
     } catch (e) {
       toast(e.message, 'bad');
+    }
+  };
+
+  // Fitur 105: Simpan, buka, dan hapus laporan favorit pribadi
+  const saveFavorite = async (e) => {
+    e.preventDefault();
+    if (!favName.trim()) return toast('Isi nama favorit terlebih dahulu', 'bad');
+    try {
+      await api('/reports/favorites', { method: 'POST', body: { name: favName.trim(), filters } });
+      setFavName('');
+      toast('Kombinasi penyaring disimpan ke favorit pribadi');
+      const favs = await api('/reports/favorites');
+      setFavorites(favs || []);
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+
+  const openFavorite = async (fav) => {
+    try {
+      const d = await api(`/reports/favorites/${fav.id}/run`);
+      const nextF = {
+        from: fav.filters_json?.from || '',
+        to: fav.filters_json?.to || '',
+        category: fav.filters_json?.category || '',
+        status: fav.filters_json?.status || '',
+        sort_by: fav.filters_json?.sort_by || 'doc_date',
+        sort_dir: fav.filters_json?.sort_dir || 'desc',
+      };
+      setFilters(nextF);
+      setTxReport({ role: d.role, summary: d.summary, rows: d.rows });
+      toast(`Favorit "${fav.name}" dimuat (${d.summary.count} baris)`);
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+
+  const deleteFavorite = async (id) => {
+    try {
+      await api(`/reports/favorites/${id}`, { method: 'DELETE' });
+      setFavorites((prev) => prev.filter((f) => f.id !== id));
+      toast('Favorit dihapus');
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+
+  // Fitur 104: Jadwal laporan surel & proses antrean outbox
+  const createSchedule = async (e) => {
+    e.preventDefault();
+    if (!schedForm.name.trim()) return toast('Nama jadwal wajib diisi', 'bad');
+    try {
+      await api('/reports/schedules', {
+        method: 'POST',
+        body: {
+          name: schedForm.name.trim(),
+          frequency: schedForm.frequency,
+          recipient_user_id: Number(schedForm.recipient_user_id),
+          filters,
+        },
+      });
+      setSchedForm((prev) => ({ ...prev, name: '' }));
+      toast('Jadwal laporan berkala berhasil dibuat');
+      const sc = await api('/reports/schedules');
+      setSchedData(sc);
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+
+  const runDueSchedules = async () => {
+    setBusy(true);
+    try {
+      const d = await api('/reports/schedules/run-due', { method: 'POST', body: {} });
+      toast(`Jadwal diproses: ${d.enqueued} masuk outbox, ${d.skipped} ditolak`);
+      const sc = await api('/reports/schedules');
+      setSchedData(sc);
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const processOutbox = async () => {
+    setBusy(true);
+    try {
+      const d = await api('/reports/outbox/process', { method: 'POST', body: {} });
+      toast(`Antrean surel diproses: ${d.processed} pesan`);
+      const sc = await api('/reports/schedules');
+      setSchedData(sc);
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -359,7 +465,7 @@ export default function LaporanPage() {
       </div>
 
       {/* Tabel Ringkasan Cepat Terjadwal (Fitur 50) */}
-      <div className="card">
+      <div className="card mb">
         <div className="row between wrap mb-sm">
           <div>
             <h3>Tabel Ringkasan Bulanan Cepat</h3>
@@ -385,6 +491,103 @@ export default function LaporanPage() {
             </tbody>
           </table>
           {(summaries.rows || []).length === 0 && <div className="empty">Klik Perbarui Ringkasan untuk mengisi tabel ringkasan.</div>}
+        </div>
+      </div>
+
+      {/* Fitur 105: Laporan Favorit Pribadi */}
+      <div className="card mb no-print">
+        <div className="row gap-s mb-sm"><Bookmark size={16} className="muted" /><h3>Laporan Favorit Saya</h3></div>
+        <p className="xs muted mb-sm">Simpan kombinasi penyaring saat ini secara pribadi (tidak terlihat pengguna lain) untuk dibuka kembali kapan saja.</p>
+        <form className="row gap-s wrap mb-sm" onSubmit={saveFavorite}>
+          <input
+            type="text"
+            placeholder="Nama favorit (mis. Rekap Kos Semester Ini)"
+            value={favName}
+            onChange={(e) => setFavName(e.target.value)}
+            style={{ flex: 1, minWidth: 220 }}
+          />
+          <button type="submit" className="btn primary sm">Simpan Filter Aktif</button>
+        </form>
+        {favorites.length === 0 ? (
+          <div className="empty">Belum ada laporan favorit tersimpan.</div>
+        ) : (
+          <div className="row gap-s wrap">
+            {favorites.map((fav) => (
+              <div key={fav.id} className="row gap-s" style={{ padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 10, background: '#f8fafc' }}>
+                <button type="button" className="btn sec sm" onClick={() => openFavorite(fav)}>{fav.name}</button>
+                <button type="button" className="btn sec sm" title="Hapus favorit" onClick={() => deleteFavorite(fav.id)}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Fitur 104: Laporan Terjadwal & Outbox Surel */}
+      <div className="card no-print">
+        <div className="row between wrap mb-sm">
+          <div className="row gap-s">
+            <Mail size={16} className="muted" />
+            <div>
+              <h3>Laporan Terjadwal &amp; Antrean Surel (Outbox)</h3>
+              <p className="xs muted">Hanya penerima berhak yang menerima surel; kegagalan kirim dicatat dan dicoba ulang sesuai batas</p>
+            </div>
+          </div>
+          <div className="row gap-s">
+            <button type="button" className="btn sec sm" disabled={busy} onClick={runDueSchedules}>
+              <Play size={14} /><span>Jalankan Jadwal</span>
+            </button>
+            <button type="button" className="btn primary sm" disabled={busy} onClick={processOutbox}>
+              <RefreshCw size={14} /><span>Proses Outbox</span>
+            </button>
+          </div>
+        </div>
+
+        <form className="grid3 mb-sm" style={{ gap: 10 }} onSubmit={createSchedule}>
+          <div className="field">
+            <label>Nama Jadwal</label>
+            <input type="text" placeholder="Rekap Bulanan Pengelola" value={schedForm.name} onChange={(e) => setSchedForm({ ...schedForm, name: e.target.value })} />
+          </div>
+          <div className="field">
+            <label>Frekuensi</label>
+            <select value={schedForm.frequency} onChange={(e) => setSchedForm({ ...schedForm, frequency: e.target.value })}>
+              <option value="daily">Harian</option>
+              <option value="weekly">Mingguan</option>
+              <option value="monthly">Bulanan</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Penerima Berhak</label>
+            <select value={schedForm.recipient_user_id} onChange={(e) => setSchedForm({ ...schedForm, recipient_user_id: e.target.value })}>
+              {(schedData.recipients || []).map((r) => (
+                <option key={r.id} value={r.id}>{r.name} ({r.role})</option>
+              ))}
+            </select>
+          </div>
+          <div className="row gap-s">
+            <button type="submit" className="btn primary sm">Tambah Jadwal</button>
+          </div>
+        </form>
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Subjek</th><th>Penerima</th><th>Status</th><th>Percobaan</th><th>Catatan / Error</th></tr>
+            </thead>
+            <tbody>
+              {(schedData.outbox || []).map((o) => (
+                <tr key={o.id}>
+                  <td className="small"><b>{o.subject}</b></td>
+                  <td className="small">{o.recipient_email}</td>
+                  <td className="small">{o.status}</td>
+                  <td className="small">{o.attempts} / {o.max_attempts}</td>
+                  <td className="xs muted">{o.last_error || (o.sent_at ? `Terkirim ${tanggal(o.sent_at)}` : 'Menunggu antrean')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {(schedData.outbox || []).length === 0 && <div className="empty">Belum ada antrean pengiriman surel laporan.</div>}
         </div>
       </div>
     </>

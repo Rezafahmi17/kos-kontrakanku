@@ -5,6 +5,7 @@
 const router = require('express').Router();
 const db = require('../config/db');
 const { auth } = require('../middleware/auth');
+const { notify, sendMail } = require('../utils/notify');
 
 router.use(auth);
 
@@ -18,24 +19,26 @@ const ALLOWED_SORT_DIRS = { asc: 'ASC', desc: 'DESC' };
 const ALLOWED_STATUSES = new Set(['draft', 'submitted', 'approved', 'completed', 'cancelled']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function buildScopedFilter(req) {
-  const orgId = Number(req.user.org_id || 1);
+function buildScopedFilter(req, overrideQuery = null, overrideUser = null) {
+  const u = overrideUser || req.user;
+  const q = overrideQuery || req.query || {};
+  const orgId = Number(u.org_id || 1);
   const where = ['inv.org_id = ?'];
   const params = [orgId];
 
   // Fitur 53: Penyaringan otomatis menurut hak akses peran
-  if (req.user.role === 'tenant') {
+  if (u.role === 'tenant') {
     where.push('(p.tenant_id = ? OR t.manager_id = ? OR inv.created_by = ?)');
-    params.push(req.user.id, req.user.id, req.user.id);
-  } else if (req.user.role === 'customer') {
+    params.push(u.id, u.id, u.id);
+  } else if (u.role === 'customer') {
     where.push('(inv.customer_id = ? OR inv.created_by = ?)');
-    params.push(req.user.id, req.user.id);
+    params.push(u.id, u.id);
   }
 
-  const from = String(req.query.from || '').trim();
-  const to = String(req.query.to || '').trim();
-  const category = String(req.query.category || '').trim().toLowerCase();
-  const status = String(req.query.status || '').trim().toLowerCase();
+  const from = String(q.from || '').trim();
+  const to = String(q.to || '').trim();
+  const category = String(q.category || '').trim().toLowerCase();
+  const status = String(q.status || '').trim().toLowerCase();
 
   if (from) {
     if (!DATE_RE.test(from)) return { error: 'Format tanggal "from" harus YYYY-MM-DD' };
@@ -59,8 +62,8 @@ function buildScopedFilter(req) {
   }
 
   // Fitur 51: Daftar putih ketat kolom urutan & arah (anti SQL injection)
-  const sortByRaw = String(req.query.sort_by || 'doc_date').trim().toLowerCase();
-  const sortDirRaw = String(req.query.sort_dir || 'desc').trim().toLowerCase();
+  const sortByRaw = String(q.sort_by || 'doc_date').trim().toLowerCase();
+  const sortDirRaw = String(q.sort_dir || 'desc').trim().toLowerCase();
   const sortCol = ALLOWED_SORT_COLS[sortByRaw];
   const sortDir = ALLOWED_SORT_DIRS[sortDirRaw];
   if (!sortCol) {
@@ -70,14 +73,15 @@ function buildScopedFilter(req) {
     return { error: `Arah urutan "${sortDirRaw}" tidak diizinkan (gunakan asc atau desc)` };
   }
 
-  return { whereSql: where.join(' AND '), params, orderBy: `${sortCol} ${sortDir}, inv.id DESC` };
+  return {
+    whereSql: where.join(' AND '),
+    params,
+    orderBy: `${sortCol} ${sortDir}, inv.id DESC`,
+    normalizedFilters: { from, to, category, status, sort_by: sortByRaw, sort_dir: sortDirRaw },
+  };
 }
 
-// Fitur 45, 51, 53: Laporan gabungan >= 4 tabel (rental_invoices, rental_invoice_items, properties, users) + filter dinamis aman + scope peran
-router.get('/transactions', async (req, res) => {
-  const f = buildScopedFilter(req);
-  if (f.error) return res.status(400).json({ message: f.error });
-
+async function fetchTransactionsReport(f, roleLabel) {
   const [rows] = await db.query(
     `SELECT
        inv.id,
@@ -114,7 +118,15 @@ router.get('/transactions', async (req, res) => {
       : 0,
   };
 
-  res.json({ role: req.user.role, summary, rows });
+  return { role: roleLabel, summary, rows };
+}
+
+// Fitur 45, 51, 53: Laporan gabungan >= 4 tabel (rental_invoices, rental_invoice_items, properties, users) + filter dinamis aman + scope peran
+router.get('/transactions', async (req, res) => {
+  const f = buildScopedFilter(req);
+  if (f.error) return res.status(400).json({ message: f.error });
+  const data = await fetchTransactionsReport(f, req.user.role);
+  res.json(data);
 });
 
 // Fitur 52: Ekspor laporan transaksi ke CSV lembar kerja (UTF-8 BOM, rapi di Excel/Sheets)
@@ -334,6 +346,297 @@ router.get('/summaries', async (req, res) => {
     [orgId]
   );
   res.json({ source: 'report_monthly_summaries', elapsed_ms: Date.now() - t0, rows });
+});
+
+// =====================================================================
+// Fitur 105: Penyimpanan laporan favorit pribadi per pengguna
+// =====================================================================
+router.get('/favorites', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const [rows] = await db.query(
+    `SELECT id, name, filters_json, created_at
+     FROM report_favorites
+     WHERE org_id = ? AND user_id = ?
+     ORDER BY created_at DESC`,
+    [orgId, req.user.id]
+  );
+  res.json(rows);
+});
+
+router.post('/favorites', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const name = String(req.body.name || '').trim();
+  if (!name || name.length > 120) {
+    return res.status(400).json({ message: 'Nama laporan favorit wajib diisi (maks 120 karakter)' });
+  }
+  const f = buildScopedFilter(req, req.body.filters || {});
+  if (f.error) return res.status(400).json({ message: f.error });
+
+  const [ins] = await db.query(
+    `INSERT INTO report_favorites (org_id, user_id, name, filters_json)
+     VALUES (?, ?, ?, ?::jsonb)
+     ON CONFLICT (user_id, name)
+     DO UPDATE SET filters_json = EXCLUDED.filters_json
+     RETURNING id, name, filters_json, created_at`,
+    [orgId, req.user.id, name, JSON.stringify(f.normalizedFilters)]
+  );
+  res.status(201).json(ins.rows[0]);
+});
+
+router.get('/favorites/:id/run', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const favId = Number(req.params.id);
+  const [favs] = await db.query(
+    'SELECT id, name, filters_json, created_at FROM report_favorites WHERE id = ? AND user_id = ? AND org_id = ? LIMIT 1',
+    [favId, req.user.id, orgId]
+  );
+  if (!favs.length) {
+    return res.status(404).json({ message: 'Laporan favorit tidak ditemukan atau bukan milik Anda' });
+  }
+  const fav = favs[0];
+  const f = buildScopedFilter(req, fav.filters_json || {});
+  if (f.error) return res.status(400).json({ message: f.error });
+  const report = await fetchTransactionsReport(f, req.user.role);
+  res.json({ favorite: fav, ...report });
+});
+
+router.delete('/favorites/:id', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const favId = Number(req.params.id);
+  const [, raw] = await db.query(
+    'DELETE FROM report_favorites WHERE id = ? AND user_id = ? AND org_id = ?',
+    [favId, req.user.id, orgId]
+  );
+  if (!raw.rowCount) {
+    return res.status(404).json({ message: 'Laporan favorit tidak ditemukan atau bukan milik Anda' });
+  }
+  res.json({ deleted: true, id: favId });
+});
+
+// =====================================================================
+// Fitur 104: Laporan terjadwal dikirim lewat surel (pola outbox + retry terbatas)
+// =====================================================================
+const ALLOWED_FREQS = new Set(['daily', 'weekly', 'monthly']);
+const FREQ_INTERVAL = { daily: '1 day', weekly: '7 days', monthly: '1 month' };
+
+function isAuthorizedReportRecipient(userRow) {
+  return Boolean(userRow && userRow.status === 'active' && ['super_admin', 'tenant'].includes(userRow.role));
+}
+
+router.get('/schedules', async (req, res) => {
+  const orgId = Number(req.user.org_id || 1);
+  const [schedules] = await db.query(
+    `SELECT s.*, u.name AS recipient_name, u.email AS recipient_email, u.role AS recipient_role
+     FROM report_schedules s
+     JOIN users u ON u.id = s.recipient_user_id
+     WHERE s.org_id = ?
+     ORDER BY s.id DESC`,
+    [orgId]
+  );
+  const [outbox] = await db.query(
+    `SELECT o.*, s.name AS schedule_name
+     FROM report_email_outbox o
+     LEFT JOIN report_schedules s ON s.id = o.schedule_id
+     WHERE o.org_id = ?
+     ORDER BY o.id DESC
+     LIMIT 30`,
+    [orgId]
+  );
+  const [recipients] = await db.query(
+    `SELECT id, name, email, role FROM users
+     WHERE org_id = ? AND status = 'active' AND role IN ('super_admin', 'tenant')
+     ORDER BY role ASC, name ASC`,
+    [orgId]
+  );
+  res.json({ schedules, outbox, recipients });
+});
+
+router.post('/schedules', async (req, res) => {
+  if (!['super_admin', 'tenant'].includes(req.user.role)) {
+    return res.status(403).json({ message: 'Hanya admin/pengelola yang dapat membuat jadwal kirim laporan' });
+  }
+  const orgId = Number(req.user.org_id || 1);
+  const name = String(req.body.name || '').trim();
+  const frequency = String(req.body.frequency || 'monthly').trim().toLowerCase();
+  const recipientUserId = Number(req.body.recipient_user_id || req.user.id);
+  const nextRunAt = req.body.next_run_at ? String(req.body.next_run_at).trim() : null;
+
+  if (!name || !ALLOWED_FREQS.has(frequency)) {
+    return res.status(400).json({ message: 'Nama jadwal dan frekuensi (daily/weekly/monthly) wajib valid' });
+  }
+  const f = buildScopedFilter(req, req.body.filters || {});
+  if (f.error) return res.status(400).json({ message: f.error });
+
+  const [uRows] = await db.query(
+    'SELECT id, org_id, name, email, role, status FROM users WHERE id = ? AND org_id = ? LIMIT 1',
+    [recipientUserId, orgId]
+  );
+  if (!uRows.length || !isAuthorizedReportRecipient(uRows[0])) {
+    return res.status(403).json({ message: 'Penerima tidak berhak atau akun tidak aktif untuk menerima laporan terjadwal' });
+  }
+
+  const [ins] = await db.query(
+    `INSERT INTO report_schedules (org_id, name, frequency, filters_json, recipient_user_id, next_run_at, created_by)
+     VALUES (?, ?, ?, ?::jsonb, ?, COALESCE(?::timestamptz, NOW()), ?)
+     RETURNING *`,
+    [orgId, name, frequency, JSON.stringify(f.normalizedFilters), recipientUserId, nextRunAt, req.user.id]
+  );
+  res.status(201).json(ins.rows[0]);
+});
+
+// Enqueue laporan jatuh tempo ke tabel outbox dalam satu transaksi atomik
+router.post('/schedules/run-due', async (req, res) => {
+  if (!['super_admin', 'tenant'].includes(req.user.role)) {
+    return res.status(403).json({ message: 'Tidak memiliki izin menjalankan jadwal laporan' });
+  }
+  const orgId = Number(req.user.org_id || 1);
+  const targetId = req.body.schedule_id ? Number(req.body.schedule_id) : null;
+  const maxAttempts = Math.min(Math.max(Number(req.body.max_attempts || 3), 1), 10);
+
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const dueSql = targetId
+      ? `SELECT s.*, u.id AS r_id, u.org_id AS r_org, u.name AS r_name, u.email AS r_email, u.role AS r_role, u.status AS r_status
+         FROM report_schedules s
+         JOIN users u ON u.id = s.recipient_user_id
+         WHERE s.org_id = $1 AND s.is_active = TRUE AND s.id = $2 AND s.next_run_at <= NOW()
+         FOR UPDATE OF s`
+      : `SELECT s.*, u.id AS r_id, u.org_id AS r_org, u.name AS r_name, u.email AS r_email, u.role AS r_role, u.status AS r_status
+         FROM report_schedules s
+         JOIN users u ON u.id = s.recipient_user_id
+         WHERE s.org_id = $1 AND s.is_active = TRUE AND s.next_run_at <= NOW()
+         FOR UPDATE OF s`;
+    const dueRes = await client.query(dueSql, targetId ? [orgId, targetId] : [orgId]);
+
+    let enqueued = 0;
+    let skipped = 0;
+    const outboxIds = [];
+
+    for (const s of dueRes.rows) {
+      const recipient = { id: s.r_id, org_id: s.r_org, name: s.r_name, email: s.r_email, role: s.r_role, status: s.r_status };
+      const intervalStr = FREQ_INTERVAL[s.frequency] || '1 month';
+
+      if (!isAuthorizedReportRecipient(recipient)) {
+        const sk = await client.query(
+          `INSERT INTO report_email_outbox
+             (org_id, schedule_id, recipient_user_id, recipient_email, subject, payload_json, status, attempts, max_attempts, last_error)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'skipped_unauthorized', 0, $7, 'Penerima tidak berhak menerima laporan terjadwal')
+           RETURNING id`,
+          [orgId, s.id, recipient.id, recipient.email, `[SIMKOS] ${s.name}`, JSON.stringify({ skipped: true }), maxAttempts]
+        );
+        outboxIds.push(sk.rows[0].id);
+        skipped++;
+      } else {
+        const f = buildScopedFilter(req, s.filters_json || {}, recipient);
+        const reportData = f.error ? { summary: { count: 0, total_amount: 0, avg_amount: 0 }, rows: [] } : await fetchTransactionsReport(f, recipient.role);
+        const payload = {
+          schedule_name: s.name,
+          frequency: s.frequency,
+          recipient_role: recipient.role,
+          generated_at: new Date().toISOString(),
+          summary: reportData.summary,
+          row_count: reportData.rows.length,
+        };
+        const ob = await client.query(
+          `INSERT INTO report_email_outbox
+             (org_id, schedule_id, recipient_user_id, recipient_email, subject, payload_json, status, attempts, max_attempts, next_retry_at)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'pending', 0, $7, NOW())
+           RETURNING id`,
+          [orgId, s.id, recipient.id, recipient.email, `[SIMKOS] Laporan Terjadwal: ${s.name}`, JSON.stringify(payload), maxAttempts]
+        );
+        outboxIds.push(ob.rows[0].id);
+        enqueued++;
+      }
+
+      await client.query(
+        `UPDATE report_schedules
+         SET last_run_at = NOW(), next_run_at = NOW() + $1::interval
+         WHERE id = $2`,
+        [intervalStr, s.id]
+      );
+    }
+
+    await client.query('COMMIT');
+    res.json({ processed_schedules: dueRes.rows.length, enqueued, skipped, outbox_ids: outboxIds });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+});
+
+// Worker pemroses antrean outbox surel dengan retry terbatas & pencatatan error
+router.post('/outbox/process', async (req, res) => {
+  if (!['super_admin', 'tenant'].includes(req.user.role)) {
+    return res.status(403).json({ message: 'Tidak memiliki izin memproses antrean surel laporan' });
+  }
+  const orgId = Number(req.user.org_id || 1);
+  const outboxId = req.body.outbox_id ? Number(req.body.outbox_id) : null;
+  const simulateFail = Boolean(req.body.simulate_fail);
+  const immediateRetry = Boolean(req.body.immediate_retry);
+
+  const [items] = await db.query(
+    outboxId
+      ? `SELECT o.*, u.role AS r_role, u.status AS r_status
+         FROM report_email_outbox o
+         JOIN users u ON u.id = o.recipient_user_id
+         WHERE o.org_id = ? AND o.id = ? AND o.status IN ('pending', 'retrying') AND o.attempts < o.max_attempts AND o.next_retry_at <= NOW()`
+      : `SELECT o.*, u.role AS r_role, u.status AS r_status
+         FROM report_email_outbox o
+         JOIN users u ON u.id = o.recipient_user_id
+         WHERE o.org_id = ? AND o.status IN ('pending', 'retrying') AND o.attempts < o.max_attempts AND o.next_retry_at <= NOW()
+         ORDER BY o.id ASC LIMIT 20`,
+    outboxId ? [orgId, outboxId] : [orgId]
+  );
+
+  const results = [];
+  for (const item of items) {
+    if (!isAuthorizedReportRecipient({ role: item.r_role, status: item.r_status })) {
+      await db.query(
+        "UPDATE report_email_outbox SET status='skipped_unauthorized', last_error='Hak akses penerima dicabut sebelum pengiriman' WHERE id=?",
+        [item.id]
+      );
+      results.push({ id: item.id, status: 'skipped_unauthorized' });
+      continue;
+    }
+
+    const nextAttempt = Number(item.attempts || 0) + 1;
+    const shouldFail = simulateFail || String(item.recipient_email || '').endsWith('@invalid.test');
+
+    if (shouldFail) {
+      const errMsg = `Gagal kirim surel ke ${item.recipient_email} (percobaan ${nextAttempt}/${item.max_attempts}): SMTP timeout`;
+      const reachedLimit = nextAttempt >= Number(item.max_attempts || 3);
+      const nextStatus = reachedLimit ? 'failed' : 'retrying';
+      const delayInterval = immediateRetry ? '0 seconds' : `${nextAttempt * 5} minutes`;
+      await db.query(
+        `UPDATE report_email_outbox
+         SET attempts = ?, status = ?, last_error = ?, next_retry_at = NOW() + ?::interval
+         WHERE id = ?`,
+        [nextAttempt, nextStatus, errMsg, delayInterval, item.id]
+      );
+      results.push({ id: item.id, status: nextStatus, attempts: nextAttempt, max_attempts: item.max_attempts, last_error: errMsg });
+    } else {
+      const emailBody = `Halo,\n\nBerikut ringkasan laporan terjadwal "${item.payload_json?.schedule_name || item.subject}":\n- Jumlah transaksi: ${item.payload_json?.row_count ?? 0}\n- Total nominal: Rp ${Number(item.payload_json?.summary?.total_amount || 0).toLocaleString('id-ID')}\n\nBuka halaman Laporan di SIMKOS untuk rincian lengkap.`;
+      await sendMail({ to: item.recipient_email, subject: item.subject, text: emailBody });
+      await db.query(
+        `UPDATE report_email_outbox
+         SET attempts = ?, status = 'sent', sent_at = NOW(), last_error = NULL
+         WHERE id = ?`,
+        [nextAttempt, item.id]
+      );
+      await notify(
+        item.recipient_user_id,
+        item.subject,
+        `Laporan terjadwal telah dikirim ke ${item.recipient_email} (${item.payload_json?.row_count ?? 0} baris transaksi).`,
+        '/laporan'
+      );
+      results.push({ id: item.id, status: 'sent', attempts: nextAttempt, recipient_email: item.recipient_email });
+    }
+  }
+
+  res.json({ processed: results.length, results });
 });
 
 module.exports = router;
