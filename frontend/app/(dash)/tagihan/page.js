@@ -3,32 +3,38 @@ import { useEffect, useState } from 'react';
 import { api, img } from '@/lib/api';
 import { useApp } from '@/components/Providers';
 import { rupiah as rp, waktu } from '@/lib/format';
-import { FileSpreadsheet, Plus, Trash2, CheckCircle2, XCircle, Paperclip, Send, Wallet } from 'lucide-react';
+import { FileSpreadsheet, Plus, Trash2, CheckCircle2, XCircle, Paperclip, Send, Wallet, Printer, Clock } from 'lucide-react';
+import Link from 'next/link';
 
 const newIdemKey = () => `inv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 export default function TagihanPage() {
   const { user, toast } = useApp();
   const [invoices, setInvoices] = useState([]);
+  const [overdue, setOverdue] = useState([]);
   const [balanceData, setBalanceData] = useState({ balance: 0, total_mutations: 0, mutations: [] });
   const [rules, setRules] = useState([]);
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const [note, setNote] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [promoCode, setPromoCode] = useState('');
   const [items, setItems] = useState([{ item_name: 'Sewa Kamar Bulanan', qty: 1, unit_price: 1500000 }]);
   const [idemKey, setIdemKey] = useState(newIdemKey);
 
   const loadAll = async () => {
     try {
-      const [inv, bal, rls] = await Promise.all([
+      const [inv, bal, rls, ov] = await Promise.all([
         api('/invoices'),
         api('/invoices/balance'),
         api('/invoices/approval-rules'),
+        api('/invoices/overdue'),
       ]);
       setInvoices(inv);
       setBalanceData(bal);
       setRules(rls);
+      setOverdue(ov);
     } catch (e) {
       toast(e.message, 'bad');
     }
@@ -59,12 +65,16 @@ export default function TagihanPage() {
         method: 'POST',
         body: {
           note,
+          due_date: dueDate || undefined,
+          promo_code: promoCode || undefined,
           idempotency_key: idemKey,
           items: items.map((it) => ({ item_name: it.item_name, qty: Number(it.qty), unit_price: Number(it.unit_price) })),
         },
       });
       toast(d.idempotent_replay ? 'Permintaan duplikat dicegah (idempoten)' : d.message);
       setNote('');
+      setDueDate('');
+      setPromoCode('');
       setItems([{ item_name: 'Sewa Kamar Bulanan', qty: 1, unit_price: 1500000 }]);
       setIdemKey(newIdemKey());
       await loadAll();
@@ -157,6 +167,11 @@ export default function TagihanPage() {
             {rules.map((r) => `${r.required_levels} tingkat >= ${rp(r.min_amount)}`).join(' · ')}
           </div>
         </div>
+        <div className="stat">
+          <div className="xs muted row gap-s"><Clock size={14} /><span>Dokumen Terlambat</span></div>
+          <div className="n">{overdue.length}</div>
+          <div className="xs muted">Melewati tanggal jatuh tempo</div>
+        </div>
       </div>
 
       <form className="card mb" onSubmit={createInvoice}>
@@ -195,9 +210,19 @@ export default function TagihanPage() {
           </button>
         </div>
 
-        <div className="field">
-          <label>Catatan Dokumen</label>
-          <input placeholder="Catatan tambahan (opsional)" value={note} onChange={(e) => setNote(e.target.value)} />
+        <div className="grid3" style={{ gap: 10 }}>
+          <div className="field">
+            <label>Tanggal Jatuh Tempo</label>
+            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>Kode Promo (Opsional)</label>
+            <input placeholder="Contoh: HEMAT10 / POTONG100K" value={promoCode} onChange={(e) => setPromoCode(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>Catatan Dokumen</label>
+            <input placeholder="Catatan tambahan (opsional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
         </div>
 
         <button type="submit" className="btn primary sm" disabled={busy}>Simpan Dokumen (Atomik &amp; Idempoten)</button>
@@ -263,6 +288,9 @@ export default function TagihanPage() {
                   Batalkan &amp; Balik Saldo
                 </button>
               )}
+              <Link href={`/cetak/tagihan/${selected.id}`} className="btn sec sm">
+                <Printer size={13} /><span>Cetak Faktur</span>
+              </Link>
             </div>
           </div>
 
