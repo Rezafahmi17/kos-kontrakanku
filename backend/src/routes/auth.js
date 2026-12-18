@@ -191,9 +191,14 @@ router.post('/login', async (req, res) => {
     delete u.password;
     delete u.failed_attempts;
     delete u.locked_until;
+    const jti = crypto.randomUUID();
+    await db.query(
+      "INSERT INTO user_sessions (jti,user_id,ip_address,device,expires_at) VALUES (?,?,?,?,NOW() + INTERVAL '7 days')",
+      [jti, u.id, getClientIp(req), getClientDevice(req)]
+    );
     await logActivity(u.id, 'login', 'users', u.id);
     await recordLogin(req, u.id, u.email, 'success', 'Berhasil masuk');
-    res.json({ token: sign(u), user: u });
+    res.json({ token: sign(u, jti), user: u });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
@@ -267,6 +272,25 @@ router.post('/reset-password', async (req, res) => {
 });
 
 router.get('/me', auth, (req, res) => res.json({ user: req.user }));
+
+router.post('/logout', auth, async (req, res) => {
+  await db.query('UPDATE user_sessions SET revoked=1 WHERE jti=? AND user_id=?', [req.sessionJti, req.user.id]);
+  res.json({ message: 'Berhasil keluar' });
+});
+
+router.post('/logout-all', auth, async (req, res) => {
+  await db.query('UPDATE user_sessions SET revoked=1 WHERE user_id=? AND revoked=0', [req.user.id]);
+  await logActivity(req.user.id, 'logout_all', 'user_sessions', req.user.id);
+  res.json({ message: 'Semua sesi di semua perangkat telah diakhiri' });
+});
+
+router.get('/sessions', auth, async (req, res) => {
+  const [rows] = await db.query(
+    'SELECT id,ip_address,device,expires_at,created_at,(jti=?) AS is_current FROM user_sessions WHERE user_id=? AND revoked=0 AND expires_at > NOW() ORDER BY id DESC',
+    [req.sessionJti, req.user.id]
+  );
+  res.json(rows);
+});
 
 // Riwayat masuk: pengguna melihat akun sendiri, Super Admin bisa melihat semua pengguna
 router.get('/login-history', auth, async (req, res) => {

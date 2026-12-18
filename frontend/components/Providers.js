@@ -16,7 +16,13 @@ export default function Providers({ children }) {
   }, []);
 
   const login = (token, u) => { localStorage.setItem('simkos_token', token); setUser(u); };
-  const logout = () => { localStorage.removeItem('simkos_token'); setUser(null); window.location.href = '/'; };
+  const logout = () => {
+    api('/auth/logout', { method: 'POST' }).catch(() => {}).finally(() => {
+      localStorage.removeItem('simkos_token');
+      setUser(null);
+      window.location.href = '/';
+    });
+  };
 
   const toast = useCallback((message, type = 'ok') => {
     const id = Date.now() + Math.random();

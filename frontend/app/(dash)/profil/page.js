@@ -5,10 +5,10 @@ import Badge from '@/components/Badge';
 import { api, toForm } from '@/lib/api';
 import { PASSWORD_POLICY_TEXT, validatePassword, waktu } from '@/lib/format';
 import { useApp } from '@/components/Providers';
-import { Save, Camera, Lock, History } from 'lucide-react';
+import { Save, Camera, Lock, History, ShieldAlert, Monitor } from 'lucide-react';
 
 export default function Profil() {
-  const { user, setUser, toast } = useApp();
+  const { user, setUser, logout, toast } = useApp();
   const [f, setF] = useState({
     name: user.name,
     email: user.email,
@@ -21,6 +21,7 @@ export default function Profil() {
   const [busy, setBusy] = useState(false);
 
   const [history, setHistory] = useState(null);
+  const [sessions, setSessions] = useState([]);
   const [scope, setScope] = useState('mine');
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -31,6 +32,24 @@ export default function Profil() {
       .then((d) => setHistory(Array.isArray(d) ? d : []))
       .catch(() => setHistory([]));
   }, [scope, user.role]);
+
+  useEffect(() => {
+    api('/auth/sessions')
+      .then((d) => setSessions(Array.isArray(d) ? d : []))
+      .catch(() => setSessions([]));
+  }, []);
+
+  const logoutAll = async () => {
+    if (!confirm('Akhiri semua sesi aktif di seluruh perangkat (termasuk perangkat ini)?')) return;
+    try {
+      const d = await api('/auth/logout-all', { method: 'POST' });
+      toast(d.message);
+      localStorage.removeItem('simkos_token');
+      window.location.href = '/login';
+    } catch (e2) {
+      toast(e2.message, 'bad');
+    }
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -142,6 +161,48 @@ export default function Profil() {
           </button>
         </div>
       </form>
+
+      <div className="card mb">
+        <div className="row between wrap mb">
+          <div className="row gap-s">
+            <Monitor size={18} className="muted" />
+            <div>
+              <h3>Sesi Aktif ({sessions.length} perangkat)</h3>
+              <p className="muted xs">Daftar sesi masuk yang masih aktif sebelum kedaluwarsa</p>
+            </div>
+          </div>
+          <button type="button" className="btn danger sm" onClick={logoutAll}>
+            <ShieldAlert size={14} />
+            <span>Keluar dari Semua Perangkat</span>
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Perangkat</th>
+                <th>Alamat IP</th>
+                <th>Masuk Pada</th>
+                <th>Kedaluwarsa</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((s) => (
+                <tr key={s.id}>
+                  <td className="small">
+                    <b>{s.device || '-'}</b>{' '}
+                    {s.is_current && <span className="badge ok">Perangkat Ini</span>}
+                  </td>
+                  <td className="small"><code>{s.ip_address || '-'}</code></td>
+                  <td className="small muted">{waktu(s.created_at)}</td>
+                  <td className="small muted">{waktu(s.expires_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {sessions.length === 0 && <div className="empty">Tidak ada sesi aktif.</div>}
+        </div>
+      </div>
 
       <div className="card">
         <div className="row between wrap mb">

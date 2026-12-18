@@ -38,6 +38,18 @@ CREATE TABLE IF NOT EXISTS login_history (
 );
 CREATE INDEX IF NOT EXISTS idx_login_history_user ON login_history (user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id SERIAL PRIMARY KEY,
+  jti VARCHAR(64) NOT NULL UNIQUE,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ip_address VARCHAR(64) NULL,
+  device VARCHAR(255) NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked SMALLINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions (user_id, revoked, expires_at);
+
 CREATE TABLE IF NOT EXISTS properties (
   id SERIAL PRIMARY KEY,
   tenant_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
