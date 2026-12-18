@@ -1822,3 +1822,55 @@ tr:hover td {
     font-size: 16px;
   }
 }
+
+/* Fitur 52: Tata letak cetak rapi tanpa memotong kolom */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .sidebar,
+  .topbar,
+  .mobile-overlay,
+  .toasts,
+  .no-print {
+    display: none !important;
+  }
+  .shell,
+  .shell-main {
+    display: block !important;
+    min-height: auto !important;
+  }
+  .content {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+  .card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin-bottom: 12px !important;
+    padding: 14px !important;
+  }
+  .table-wrap {
+    overflow: visible !important;
+  }
+  table {
+    min-width: 0 !important;
+    width: 100% !important;
+    font-size: 11px !important;
+    table-layout: auto !important;
+  }
+  th,
+  td {
+    padding: 6px 8px !important;
+    word-break: break-word !important;
+  }
+}

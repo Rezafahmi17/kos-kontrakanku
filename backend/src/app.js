@@ -49,6 +49,7 @@ app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/master', require('./routes/masterData'));
 app.use('/api/invoices', require('./routes/invoices'));
+app.use('/api/reports', require('./routes/reports'));
 app.use('/api', require('./routes/properties'));
 app.use('/api', require('./routes/bookings'));
 app.use('/api', require('./routes/misc'));

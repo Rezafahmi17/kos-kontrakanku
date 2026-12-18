@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 import {
   LayoutDashboard, UserCheck, User, Building2, BedDouble,
   ClipboardList, CreditCard, Wrench, MessageSquare, Share2,
-  Search, Bell, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen, Shield, Database, FileSpreadsheet
+  Search, Bell, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen, Shield, Database, FileSpreadsheet, BarChart3
 } from 'lucide-react';
 
 const MENU_ICONS = {
@@ -18,6 +18,7 @@ const MENU_ICONS = {
   akses: Shield,
   datainduk: Database,
   tagihan: FileSpreadsheet,
+  laporan: BarChart3,
   profil: User,
   properti: Building2,
   monitoring: BedDouble,
@@ -46,6 +47,7 @@ function buildMenu(user) {
     { href: '/admin/akses', label: 'Peran & Hak Akses', icon: 'akses', perm: 'roles.manage' },
     { href: '/admin/data-induk', label: 'Data Induk', icon: 'datainduk', perm: 'tenants.manage' },
     { href: '/tagihan', label: 'Tagihan Sewa', icon: 'tagihan', perm: 'dashboard.view' },
+    { href: '/laporan', label: 'Laporan & Analitik', icon: 'laporan', perm: 'dashboard.view' },
     { href: '/properti-saya', label: 'Properti Saya', icon: 'properti', perm: 'properties.manage' },
     { href: '/monitoring', label: 'Pantau Kamar', icon: 'monitoring', perm: 'monitoring.view' },
     { href: '/pesanan', label: isTenant ? 'Konfirmasi Pesanan' : 'Pesanan Saya', icon: 'pesanan', key: isTenant ? 'pesanan' : undefined, perm: 'bookings.view' },

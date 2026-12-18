@@ -51,6 +51,7 @@ const PAGE_PERMISSIONS = [
   { prefix: '/admin/data-induk', permission: 'tenants.manage' },
   { prefix: '/admin/tenan', permission: 'tenants.manage' },
   { prefix: '/tagihan', permission: 'dashboard.view' },
+  { prefix: '/laporan', permission: 'dashboard.view' },
   { prefix: '/properti-saya', permission: 'properties.manage' },
   { prefix: '/monitoring', permission: 'monitoring.view' },
   { prefix: '/pesanan', permission: 'bookings.view' },
