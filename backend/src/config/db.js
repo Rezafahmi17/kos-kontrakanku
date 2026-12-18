@@ -1,4 +1,5 @@
-require('dotenv').config();
+const { loadEnvironment } = require('./env');
+const envConfig = loadEnvironment();
 const { Pool, types } = require('pg');
 
 // Pastikan COUNT(*) (INT8), NUMERIC/DECIMAL, dan DATE konsisten sebagai Number / string YYYY-MM-DD
@@ -6,7 +7,7 @@ types.setTypeParser(20, (v) => (v === null ? null : Number(v)));
 types.setTypeParser(1700, (v) => (v === null ? null : Number(v)));
 types.setTypeParser(1082, (v) => v);
 
-const connectionString = (process.env.DATABASE_URL || '').trim();
+const connectionString = envConfig.databaseUrl;
 const isLocalUrl =
   !connectionString ||
   /@(localhost|127\.0\.0\.1)(:|\/)/i.test(connectionString);

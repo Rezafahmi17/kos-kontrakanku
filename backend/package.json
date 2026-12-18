@@ -6,6 +6,11 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "setup": "node scripts/setup-once.js",
+    "migrate": "node scripts/migrate.js",
+    "test:db": "node scripts/test-db-unit.js",
+    "test:e2e": "node scripts/test-e2e-main-flow.js",
+    "test": "node scripts/run-all-tests.js",
     "db:setup": "node scripts/setup-db.js"
   },
   "dependencies": {

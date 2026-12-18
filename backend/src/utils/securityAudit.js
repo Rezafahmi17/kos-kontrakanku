@@ -60,7 +60,23 @@ async function logStructuredError({
         stackTrace ? String(stackTrace).slice(0, 4000) : null,
       ]
     );
-    return ins.insertId;
+    const errId = ins.insertId;
+
+    // Fitur 167: Galat berat (error/critical) memicu pemberitahuan ke pengelola (super_admin) tanpa membocorkan rahasia
+    if (safeSev === 'error' || safeSev === 'critical') {
+      const safeLoc = sanitizeSecurityText(location || 'server').slice(0, 120);
+      const safeSummary = sanitizeSecurityText(message || 'Terjadi galat sistem').slice(0, 220);
+      const [admins] = await db.query("SELECT id, email, name FROM users WHERE role = 'super_admin' AND status = 'active' LIMIT 5");
+      for (const adm of admins) {
+        await notify(
+          adm.id,
+          `[Peringatan Galat #${errId}] ${safeSev.toUpperCase()} di ${safeLoc}`,
+          `Ringkasan: ${safeSummary}. Buka /admin/audit untuk memeriksa rincian log #${errId}.`,
+          '/admin/audit'
+        );
+      }
+    }
+    return errId;
   } catch (e) {
     console.error('logStructuredError fallback:', e.message);
     return null;

@@ -1,0 +1,50 @@
+{
+  "generated_at": "2026-12-18T07:53:40.923Z",
+  "started_at": "2026-12-18T07:53:16.196Z",
+  "environment": "test",
+  "overall_status": "PASS",
+  "passed_suites": 5,
+  "total_suites": 5,
+  "suites": [
+    {
+      "id": "db-unit",
+      "label": "Unit Test Prosedur & Fungsi DB (Fitur 163)",
+      "script": "backend/scripts/test-db-unit.js",
+      "status": "PASS",
+      "exit_code": 0,
+      "elapsed_ms": 683
+    },
+    {
+      "id": "e2e-main",
+      "label": "Uji E2E Alur Utama & Alert Galat (Fitur 164 & 167)",
+      "script": "backend/scripts/test-e2e-main-flow.js",
+      "status": "PASS",
+      "exit_code": 0,
+      "elapsed_ms": 3093
+    },
+    {
+      "id": "security",
+      "label": "Uji Keamanan Aplikasi & Data (Fitur 140–149)",
+      "script": "backend/scripts/test-fitur-140-149.js",
+      "status": "PASS",
+      "exit_code": 0,
+      "elapsed_ms": 5261
+    },
+    {
+      "id": "integrations",
+      "label": "Uji API REST, Kontrak & Integrasi (Fitur 129–138)",
+      "script": "backend/scripts/test-fitur-129-138.js",
+      "status": "PASS",
+      "exit_code": 0,
+      "elapsed_ms": 9008
+    },
+    {
+      "id": "ux",
+      "label": "Uji Pengalaman Pengguna & Pendukung (Fitur 151–159)",
+      "script": "backend/scripts/test-fitur-151-159.js",
+      "status": "PASS",
+      "exit_code": 0,
+      "elapsed_ms": 6677
+    }
+  ]
+}

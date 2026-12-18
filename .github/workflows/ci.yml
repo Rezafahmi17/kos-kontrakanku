@@ -1,0 +1,40 @@
+name: SIMKOS CI Verification
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify-backend-and-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run full test suite (Fitur 165)
+        if: ${{ secrets.DATABASE_URL_TEST != '' }}
+        working-directory: backend
+        env:
+          APP_ENV: test
+          NODE_ENV: test
+          DATABASE_URL_TEST: ${{ secrets.DATABASE_URL_TEST }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          PII_ENCRYPTION_KEY: ${{ secrets.PII_ENCRYPTION_KEY }}
+        run: npm test
+
+      - name: Install & build Next.js frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
