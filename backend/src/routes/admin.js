@@ -19,7 +19,7 @@ router.get('/stats', async (req, res) => {
   });
 });
 
-// Konfirmasi akun tenan
+// Konfirmasi / ubah status akun tenan dengan alasan tercatat
 router.get('/tenants', async (req, res) => {
   const { status } = req.query;
   const [rows] = await db.query(
@@ -31,17 +31,63 @@ router.get('/tenants', async (req, res) => {
   res.json(rows);
 });
 
-router.put('/tenants/:id/status', async (req, res) => {
-  const { status } = req.body;
-  if (!['active', 'rejected', 'suspended', 'pending'].includes(status)) return res.status(400).json({ message: 'Status tidak valid' });
-  const [rows] = await db.query("SELECT * FROM users WHERE id=? AND role='tenant'", [req.params.id]);
-  if (!rows.length) return res.status(404).json({ message: 'Tenan tidak ditemukan' });
-  await db.query('UPDATE users SET status=? WHERE id=?', [status, req.params.id]);
-  const label = { active: 'dikonfirmasi/diaktifkan', rejected: 'ditolak', suspended: 'dinonaktifkan', pending: 'dikembalikan ke menunggu' }[status];
-  await notify(rows[0].id, 'Status akun diperbarui', `Akun Anda ${label} oleh Super Admin`, '/profil');
-  await logActivity(req.user.id, `tenant_status_${status}`, 'users', rows[0].id);
-  sendMail({ to: rows[0].email, subject: 'Status akun SIMKOS Anda', text: `Halo ${rows[0].name},\n\nAkun tenan Anda telah ${label} oleh Super Admin.\n\nSIMKOS` });
-  res.json({ message: `Akun tenan ${label}` });
+async function updateAccountStatus(req, res, expectedRole) {
+  const { status, reason } = req.body;
+  const cleanReason = String(reason || '').trim();
+  const allowed = expectedRole === 'tenant' ? ['active', 'rejected', 'suspended', 'pending'] : ['active', 'suspended'];
+  if (!allowed.includes(status)) return res.status(400).json({ message: 'Status tidak valid' });
+  if (!cleanReason) return res.status(400).json({ message: 'Alasan perubahan status wajib diisi' });
+
+  const [rows] = await db.query('SELECT * FROM users WHERE id=? AND role=?', [req.params.id, expectedRole]);
+  if (!rows.length) return res.status(404).json({ message: 'Akun tidak ditemukan' });
+  const target = rows[0];
+
+  await db.query('UPDATE users SET status=? WHERE id=?', [status, target.id]);
+  if (status !== 'active') {
+    await db.query('UPDATE user_sessions SET revoked=1 WHERE user_id=? AND revoked=0', [target.id]);
+  }
+  await db.query(
+    'INSERT INTO account_status_logs (target_user_id, actor_id, old_status, new_status, reason) VALUES (?,?,?,?,?)',
+    [target.id, req.user.id, target.status, status, cleanReason]
+  );
+
+  const label = {
+    active: 'dikonfirmasi/diaktifkan',
+    rejected: 'ditolak',
+    suspended: 'dinonaktifkan',
+    pending: 'dikembalikan ke menunggu',
+  }[status];
+
+  await notify(target.id, 'Status akun diperbarui', `Akun Anda ${label}: ${cleanReason}`, '/profil');
+  await logActivity(req.user.id, `${expectedRole}_status_${status}`, 'users', target.id);
+  sendMail({
+    to: target.email,
+    subject: 'Status akun SIMKOS Anda',
+    text: `Halo ${target.name},\n\nAkun Anda telah ${label} oleh Super Admin.\nAlasan: ${cleanReason}\n\nSIMKOS`,
+  });
+  res.json({ message: `Akun ${label}` });
+}
+
+router.put('/tenants/:id/status', (req, res) => updateAccountStatus(req, res, 'tenant'));
+
+router.get('/customers', async (req, res) => {
+  const [rows] = await db.query(
+    "SELECT id,name,email,phone,status,created_at FROM users WHERE role='customer' ORDER BY created_at DESC"
+  );
+  res.json(rows);
+});
+
+router.put('/customers/:id/status', (req, res) => updateAccountStatus(req, res, 'customer'));
+
+router.get('/status-logs', async (req, res) => {
+  const [rows] = await db.query(
+    `SELECT s.*, tu.name target_name, tu.email target_email, tu.role target_role, au.name actor_name
+     FROM account_status_logs s
+     JOIN users tu ON tu.id=s.target_user_id
+     JOIN users au ON au.id=s.actor_id
+     ORDER BY s.id DESC LIMIT 100`
+  );
+  res.json(rows);
 });
 
 router.get('/activity-logs', async (req, res) => {
@@ -51,18 +97,6 @@ router.get('/activity-logs', async (req, res) => {
      ORDER BY a.id DESC LIMIT 100`
   );
   res.json(rows);
-});
-
-router.get('/customers', async (req, res) => {
-  const [rows] = await db.query("SELECT id,name,email,phone,status,created_at FROM users WHERE role='customer' ORDER BY created_at DESC");
-  res.json(rows);
-});
-
-router.put('/customers/:id/status', async (req, res) => {
-  const { status } = req.body;
-  if (!['active', 'suspended'].includes(status)) return res.status(400).json({ message: 'Status tidak valid' });
-  await db.query("UPDATE users SET status=? WHERE id=? AND role='customer'", [status, req.params.id]);
-  res.json({ message: 'Status customer diperbarui' });
 });
 
 module.exports = router;

@@ -15,6 +15,7 @@ export default function Profil() {
     phone: user.phone || '',
     current_password: '',
     new_password: '',
+    two_factor_enabled: Number(user.two_factor_enabled ?? 1) === 1,
   });
   const [photo, setPhoto] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -64,7 +65,10 @@ export default function Profil() {
     try {
       const d = await api('/auth/profile', {
         method: 'PUT',
-        form: toForm(f, { photo: photo ? [photo] : [] }),
+        form: toForm(
+          { ...f, two_factor_enabled: f.two_factor_enabled ? '1' : '0' },
+          { photo: photo ? [photo] : [] }
+        ),
       });
       setUser(d.user);
       setF({ ...f, current_password: '', new_password: '' });
@@ -152,6 +156,15 @@ export default function Profil() {
               <div className="xs muted mt-sm">{PASSWORD_POLICY_TEXT}</div>
             </div>
           </div>
+          <label className="row gap-s mt-sm" style={{ cursor: 'pointer', fontWeight: 500 }}>
+            <input
+              type="checkbox"
+              style={{ width: 'auto' }}
+              checked={f.two_factor_enabled}
+              onChange={(e) => setF({ ...f, two_factor_enabled: e.target.checked })}
+            />
+            <span>Aktifkan Verifikasi 2 Langkah (kode OTP sekali pakai saat masuk)</span>
+          </label>
         </div>
 
         <div className="row mt">

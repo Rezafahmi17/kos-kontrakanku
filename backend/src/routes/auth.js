@@ -188,6 +188,30 @@ router.post('/login', async (req, res) => {
       return res.status(403).json({ message: 'Akun Anda dinonaktifkan' });
     }
 
+    if (Number(u.two_factor_enabled ?? 1) === 1) {
+      const otp = String(crypto.randomInt(100000, 1000000));
+      const challengeId = crypto.randomUUID();
+      await db.query('UPDATE login_otps SET used=1 WHERE user_id=? AND used=0', [u.id]);
+      await db.query(
+        "INSERT INTO login_otps (challenge_id, user_id, code_hash, expires_at) VALUES (?, ?, ?, NOW() + INTERVAL '5 minutes')",
+        [challengeId, u.id, hashToken(otp)]
+      );
+      const mailed = await sendMail({
+        to: u.email,
+        subject: 'Kode Verifikasi Masuk (2FA) SIMKOS',
+        text: `Halo ${u.name},\n\nGunakan kode sekali pakai berikut untuk menyelesaikan proses masuk:\n\n${otp}\n\nKode berlaku 5 menit dan hanya dapat dipakai satu kali.`,
+      });
+      return res.json({
+        requires_2fa: true,
+        challenge_id: challengeId,
+        role: u.role,
+        message: mailed
+          ? `Kode verifikasi 2 langkah dikirim ke ${u.email} (berlaku 5 menit).`
+          : 'Masukkan kode verifikasi 6 digit berikut untuk melanjutkan (berlaku 5 menit):',
+        dev_otp: mailed ? undefined : otp,
+      });
+    }
+
     delete u.password;
     delete u.failed_attempts;
     delete u.locked_until;
@@ -198,6 +222,52 @@ router.post('/login', async (req, res) => {
     );
     await logActivity(u.id, 'login', 'users', u.id);
     await recordLogin(req, u.id, u.email, 'success', 'Berhasil masuk');
+    res.json({ token: sign(u, jti), user: u });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+});
+
+// Verifikasi dua langkah (2FA) dengan kode OTP sekali pakai berbatas waktu
+router.post('/verify-2fa', async (req, res) => {
+  try {
+    const challengeId = String(req.body.challenge_id || '').trim();
+    const otp = String(req.body.otp || '').trim();
+    if (!challengeId || !/^\d{6}$/.test(otp)) {
+      return res.status(400).json({ message: 'Kode verifikasi harus 6 digit angka' });
+    }
+
+    const [otpRows] = await db.query(
+      'SELECT * FROM login_otps WHERE challenge_id=? AND code_hash=? AND used=0 AND expires_at > NOW() LIMIT 1',
+      [challengeId, hashToken(otp)]
+    );
+    if (!otpRows.length) {
+      const [ch] = await db.query('SELECT user_id FROM login_otps WHERE challenge_id=? LIMIT 1', [challengeId]);
+      if (ch[0]) {
+        const [uErr] = await db.query('SELECT email FROM users WHERE id=?', [ch[0].user_id]);
+        await recordLogin(req, ch[0].user_id, uErr[0]?.email || '-', 'failed', 'Kode 2FA salah atau kedaluwarsa');
+      }
+      return res.status(401).json({ message: 'Kode verifikasi salah, sudah dipakai, atau kedaluwarsa' });
+    }
+
+    const row = otpRows[0];
+    await db.query('UPDATE login_otps SET used=1 WHERE id=?', [row.id]);
+
+    const [uRows] = await db.query('SELECT * FROM users WHERE id=? LIMIT 1', [row.user_id]);
+    const u = uRows[0];
+    if (!u) return res.status(404).json({ message: 'Akun tidak ditemukan' });
+    if (u.status !== 'active') return res.status(403).json({ message: 'Akun tidak aktif' });
+
+    delete u.password;
+    delete u.failed_attempts;
+    delete u.locked_until;
+    const jti = crypto.randomUUID();
+    await db.query(
+      "INSERT INTO user_sessions (jti,user_id,ip_address,device,expires_at) VALUES (?,?,?,?,NOW() + INTERVAL '7 days')",
+      [jti, u.id, getClientIp(req), getClientDevice(req)]
+    );
+    await logActivity(u.id, 'login_2fa', 'users', u.id);
+    await recordLogin(req, u.id, u.email, 'success', 'Berhasil masuk (2FA)');
     res.json({ token: sign(u, jti), user: u });
   } catch (e) {
     res.status(500).json({ message: e.message });
@@ -333,9 +403,13 @@ router.put('/profile', auth, upload.single('photo'), async (req, res) => {
       if (!(await bcrypt.compare(current_password || '', u.password))) return res.status(400).json({ message: 'Sandi saat ini salah' });
       fields.push('password=?'); vals.push(await bcrypt.hash(new_password, 10));
     }
+    if (req.body.two_factor_enabled !== undefined) {
+      fields.push('two_factor_enabled=?');
+      vals.push(String(req.body.two_factor_enabled) === '1' || req.body.two_factor_enabled === true ? 1 : 0);
+    }
     if (req.file) { fields.push('photo=?'); vals.push(req.file.filename); removeFile(u.photo); }
     if (fields.length) await db.query(`UPDATE users SET ${fields.join(',')} WHERE id=?`, [...vals, u.id]);
-    const [out] = await db.query('SELECT id,name,email,phone,role,status,photo FROM users WHERE id=?', [u.id]);
+    const [out] = await db.query('SELECT id,name,email,phone,role,status,photo,two_factor_enabled FROM users WHERE id=?', [u.id]);
     res.json({ message: 'Profil berhasil diperbarui', user: out[0] });
   } catch (e) {
     res.status(500).json({ message: e.message });

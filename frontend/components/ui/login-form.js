@@ -341,6 +341,10 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
   const [fp, setFp] = useState({ email: '', otp: '', new_password: '', confirm_password: '' });
   const [fpInfo, setFpInfo] = useState({ message: '', dev_otp: '' });
 
+  // Verifikasi 2 langkah (2FA saat login)
+  const [twoFa, setTwoFa] = useState(null);
+  const [twoFaCode, setTwoFaCode] = useState('');
+
   const cfg = ROLES[role];
 
   // Tinggi kartu mengikuti panel aktif agar transisi slide halus
@@ -355,7 +359,7 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, role, err, forgotStep, pending, identityDoc, agreementPdf]);
+  }, [mode, role, err, forgotStep, twoFa, pending, identityDoc, agreementPdf]);
 
   useEffect(() => {
     onRoleChange?.(role);
@@ -364,12 +368,16 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
   const switchMode = (m) => {
     setErr('');
     setForgotStep(0);
+    setTwoFa(null);
+    setTwoFaCode('');
     setMode(m);
     if (typeof window !== 'undefined') window.history.replaceState(null, '', m === 'login' ? '/login' : '/register');
   };
 
   const switchRole = (r) => {
     setErr('');
+    setTwoFa(null);
+    setTwoFaCode('');
     setRole(r);
   };
 
@@ -409,26 +417,57 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
     setAgreementPdf(f);
   };
 
+  const finishLogin = (d) => {
+    if (!cfg.allowed.includes(d.user.role)) {
+      const target = d.user.role === 'customer' ? 'Penyewa' : 'Admin / Pengelola';
+      fail(`Akun ini terdaftar sebagai ${ROLE_NAME[d.user.role]}. Silakan masuk melalui tab "${target}".`);
+      return;
+    }
+    setSuccess({
+      title: 'Berhasil Masuk',
+      sub: `Halo, ${d.user.name}. Mengalihkan ke ${d.user.role === 'customer' ? 'beranda' : 'dashboard'}...`,
+    });
+    setTimeout(() => {
+      login(d.token, d.user);
+      toast(`Selamat datang kembali, ${d.user.name}`);
+      router.push(d.user.role === 'customer' ? '/' : '/dashboard');
+    }, 1100);
+  };
+
   const submitLogin = async (e) => {
     e.preventDefault();
     setErr('');
     setBusy(true);
     try {
       const d = await api('/auth/login', { method: 'POST', body: lf });
-      if (!cfg.allowed.includes(d.user.role)) {
-        const target = d.user.role === 'customer' ? 'Penyewa' : 'Admin / Pengelola';
-        fail(`Akun ini terdaftar sebagai ${ROLE_NAME[d.user.role]}. Silakan masuk melalui tab "${target}".`);
+      if (d.requires_2fa) {
+        if (d.role && !cfg.allowed.includes(d.role)) {
+          const target = d.role === 'customer' ? 'Penyewa' : 'Admin / Pengelola';
+          fail(`Akun ini terdaftar sebagai ${ROLE_NAME[d.role]}. Silakan masuk melalui tab "${target}".`);
+          return;
+        }
+        setTwoFa({ challenge_id: d.challenge_id, message: d.message, dev_otp: d.dev_otp || '' });
+        setTwoFaCode('');
         return;
       }
-      setSuccess({
-        title: 'Berhasil Masuk',
-        sub: `Halo, ${d.user.name}. Mengalihkan ke ${d.user.role === 'customer' ? 'beranda' : 'dashboard'}...`,
+      finishLogin(d);
+    } catch (e2) {
+      fail(e2.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit2fa = async (e) => {
+    e.preventDefault();
+    setErr('');
+    setBusy(true);
+    try {
+      const d = await api('/auth/verify-2fa', {
+        method: 'POST',
+        body: { challenge_id: twoFa.challenge_id, otp: twoFaCode },
       });
-      setTimeout(() => {
-        login(d.token, d.user);
-        toast(`Selamat datang kembali, ${d.user.name}`);
-        router.push(d.user.role === 'customer' ? '/' : '/dashboard');
-      }, 1100);
+      finishLogin(d);
     } catch (e2) {
       fail(e2.message);
     } finally {
@@ -556,9 +595,52 @@ export function LoginForm({ initialMode = 'login', initialRole = 'penyewa', onRo
       {/* Panel slide masuk / daftar */}
       <div className="au-viewport" style={{ height }}>
         <div className={`au-track ${mode === 'register' ? 'at-register' : ''}`}>
-          {/* ---------- MASUK & LUPA SANDI ---------- */}
+          {/* ---------- MASUK & 2FA & LUPA SANDI ---------- */}
           <section ref={loginRef} className={`au-panel ${mode === 'login' ? 'is-active' : ''}`} aria-hidden={mode !== 'login'}>
-            {forgotStep === 0 ? (
+            {twoFa ? (
+              <div className="au-forgot-view" key="twofa">
+                <div className="au-head">
+                  <div className="au-head-icon"><KeyRound size={18} /></div>
+                  <h2>Verifikasi 2 Langkah</h2>
+                  <p>Masukkan kode sekali pakai 6 digit untuk melanjutkan masuk ke akun Anda</p>
+                </div>
+
+                {twoFa.message && (
+                  <div className="au-note">
+                    <KeyRound size={15} />
+                    <div>
+                      <div>{twoFa.message}</div>
+                      {twoFa.dev_otp && (
+                        <div className="au-otp-pill">Kode OTP: <b>{twoFa.dev_otp}</b></div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {err && mode === 'login' && (
+                  <div className="au-alert"><AlertCircle size={16} /><span>{err}</span></div>
+                )}
+
+                <form className="au-form" onSubmit={submit2fa}>
+                  <FloatField
+                    id="twofa_otp" label="Kode Verifikasi (6 Digit)" icon={KeyRound} type="text" maxLength={6}
+                    value={twoFaCode} onChange={(e) => setTwoFaCode(e.target.value.replace(/\D/g, ''))} delay={60}
+                  />
+                  <button type="submit" className="au-submit" disabled={busy} style={{ animationDelay: '120ms' }}>
+                    {busy ? <Loader2 size={18} className="au-spin" /> : null}
+                    <span>{busy ? 'Memverifikasi...' : 'Verifikasi & Masuk'}</span>
+                    {!busy && <ArrowRight size={18} className="au-arrow" />}
+                  </button>
+                </form>
+
+                <div className="au-forgot-actions">
+                  <button type="button" onClick={() => { setErr(''); setTwoFa(null); setTwoFaCode(''); }}>
+                    <ArrowLeft size={13} />
+                    <span>Kembali ke Masuk</span>
+                  </button>
+                </div>
+              </div>
+            ) : forgotStep === 0 ? (
               <>
                 <div className="au-head" key={`l-${role}`}>
                   <div className="au-head-icon"><RoleIcon size={18} /></div>

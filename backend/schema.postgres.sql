@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS users (
   photo VARCHAR(255) NULL,
   identity_doc VARCHAR(255) NULL,
   agreement_pdf VARCHAR(255) NULL,
+  two_factor_enabled SMALLINT NOT NULL DEFAULT 1,
   failed_attempts INT NOT NULL DEFAULT 0,
   locked_until TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -49,6 +50,28 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions (user_id, revoked, expires_at);
+
+CREATE TABLE IF NOT EXISTS login_otps (
+  id SERIAL PRIMARY KEY,
+  challenge_id VARCHAR(64) NOT NULL UNIQUE,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash VARCHAR(128) NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used SMALLINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_login_otps_user ON login_otps (user_id, used);
+
+CREATE TABLE IF NOT EXISTS account_status_logs (
+  id SERIAL PRIMARY KEY,
+  target_user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  actor_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  old_status VARCHAR(20) NOT NULL,
+  new_status VARCHAR(20) NOT NULL,
+  reason VARCHAR(255) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_status_logs_target ON account_status_logs (target_user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS properties (
   id SERIAL PRIMARY KEY,
